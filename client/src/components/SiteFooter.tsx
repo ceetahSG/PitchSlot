@@ -1,7 +1,12 @@
+"use client";
+
 import Link from "next/link";
 import { Logo } from "@/components/Logo";
+import { authClient } from "@/lib/auth-client";
 
 export default function SiteFooter() {
+  const { data: session, isPending } = authClient.useSession();
+
   return (
     <footer className="border-t border-slate-200 bg-white">
       <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-center md:justify-between lg:px-8">
@@ -22,9 +27,11 @@ export default function SiteFooter() {
           >
             List your venue
           </Link>
-          <Link href="/login" className="text-slate-600 transition hover:text-slate-900">
-            Sign in
-          </Link>
+          {!isPending && !session?.user ? (
+            <Link href="/login" className="text-slate-600 transition hover:text-slate-900">
+              Sign in
+            </Link>
+          ) : null}
         </nav>
       </div>
       <div className="border-t border-slate-100">
