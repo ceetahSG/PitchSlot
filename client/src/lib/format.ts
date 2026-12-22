@@ -57,6 +57,13 @@ function resolveDate(value: string | Date | null | undefined): Date | null {
   if (!trimmed) return null;
   const inputDate = parseDateInput(trimmed);
   if (inputDate) return inputDate;
+  // Date-only values serialized as UTC midnight (e.g. "2026-12-24T00:00:00.000Z")
+  // describe a calendar day, so read the date part directly to avoid timezone shifts.
+  const utcMidnight = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|[+-]00:?00)$/.exec(trimmed);
+  if (utcMidnight) {
+    const dateOnly = parseDateInput(utcMidnight[1]);
+    if (dateOnly) return dateOnly;
+  }
   const parsed = new Date(trimmed);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }

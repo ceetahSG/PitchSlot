@@ -10,7 +10,7 @@
  */
 
 export const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:4000/api"
+  process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:5000/api"
 ).replace(/\/+$/, "");
 
 const TOKEN_STORAGE_KEY = "pitchslot.access_token";

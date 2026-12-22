@@ -242,9 +242,7 @@ export default function PaymentSuccessView() {
             </h1>
             <p className="mt-2 max-w-md text-sm leading-6 text-slate-500">
               {confirmed
-                ? booking?.email
-                  ? `Your slot is locked in. A confirmation has been sent to ${booking.email}.`
-                  : "Your slot is locked in. Keep this page or your confirmation email for your records."
+                ? "Your slot is locked in and your payment is confirmed. Keep this page for your records."
                 : "Your payment went through and your booking is being confirmed. Refresh in a moment — you won't be charged again."}
             </p>
           </div>
@@ -301,7 +299,7 @@ export default function PaymentSuccessView() {
                     confirmed ? "bg-emerald-500" : "bg-amber-500",
                   )}
                 />
-                {humanizeStatus(booking.status)}
+                {confirmed ? "Booking confirmed" : humanizeStatus(booking.status)}
               </span>
               {booking.paymentStatus ? (
                 <span className="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">

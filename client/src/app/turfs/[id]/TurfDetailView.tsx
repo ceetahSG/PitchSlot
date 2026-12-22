@@ -36,6 +36,8 @@ import {
 } from "@/lib/format";
 import {
   extractCheckoutUrl,
+  filterPastSlots,
+  generateHourlySlots,
   parseAvailability,
   parseTurfDetail,
   type TimeSlot,
@@ -94,7 +96,17 @@ type TurfLoadState =
 
 type SlotsLoadState =
   | { key: string; status: "success"; slots: TimeSlot[] }
+  /** The API has no availability endpoint (404/405/501): use standard hourly slots. */
+  | { key: string; status: "fallback" }
   | { key: string; status: "error"; message: string };
+
+/** Availability endpoint is considered absent when the API doesn't implement it. */
+function isMissingAvailabilityEndpoint(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.status === 404 || error.status === 405 || error.status === 501)
+  );
+}
 
 export default function TurfDetailView() {
   const params = useParams<{ id: string | string[] }>();
@@ -143,7 +155,8 @@ export default function TurfDetailView() {
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted || isAbortError(error)) return;
-        if (error instanceof ApiError && error.status === 404) {
+        // 400 = invalid id format, 404 = no such turf.
+        if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
           setTurfState({ key: turfKey, status: "not-found" });
           return;
         }
@@ -166,8 +179,22 @@ export default function TurfDetailView() {
   const [slotsState, setSlotsState] = useState<SlotsLoadState | null>(null);
   const slotsCurrent = slotsState?.key === slotsKey ? slotsState : null;
   const slotsLoading = slotsCurrent === null;
-  const slots = slotsCurrent?.status === "success" ? slotsCurrent.slots : [];
   const slotsError = slotsCurrent?.status === "error" ? slotsCurrent.message : null;
+
+  // When no availability API exists, derive standard hourly slots from the turf's hours.
+  const loadedTurf = turfCurrent?.status === "success" ? turfCurrent.turf : null;
+  const fallbackSlots = useMemo(
+    () =>
+      slotsCurrent?.status === "fallback"
+        ? filterPastSlots(
+            generateHourlySlots(loadedTurf?.openTime, loadedTurf?.closeTime),
+            selectedDate,
+          )
+        : [],
+    [slotsCurrent?.status, loadedTurf?.openTime, loadedTurf?.closeTime, selectedDate],
+  );
+  const slotsAreEstimated = slotsCurrent?.status === "fallback";
+  const slots = slotsCurrent?.status === "success" ? slotsCurrent.slots : fallbackSlots;
 
   useEffect(() => {
     if (!turfId) return;
@@ -184,6 +211,10 @@ export default function TurfDetailView() {
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted || isAbortError(error)) return;
+        if (isMissingAvailabilityEndpoint(error)) {
+          setSlotsState({ key: slotsKey, status: "fallback" });
+          return;
+        }
         setSlotsState({
           key: slotsKey,
           status: "error",
@@ -249,7 +280,6 @@ export default function TurfDetailView() {
       const payload = await api.post<unknown>("/bookings/checkout", {
         turfId: turf.id,
         date: selectedDate,
-        slotId: selectedSlot.id,
         startTime: selectedSlot.startTime,
         endTime: selectedSlot.endTime,
       });
@@ -263,6 +293,19 @@ export default function TurfDetailView() {
       if (error instanceof ApiError && error.status === 401) {
         redirectToLogin();
         return;
+      }
+      if (error instanceof ApiError && error.status === 403) {
+        setCheckoutError(
+          error.message === "Forbidden"
+            ? "Only player accounts can book pitches. Sign in with a player account to complete this booking."
+            : error.message,
+        );
+        setCheckingOut(false);
+        return;
+      }
+      if (error instanceof ApiError && error.status === 409) {
+        // Someone else took the slot while this page was open; refresh the slot list.
+        setSlotsAttempt((value) => value + 1);
       }
       setCheckoutError(
         getApiErrorMessage(error, "We couldn't start checkout. Please try again."),
@@ -328,7 +371,10 @@ export default function TurfDetailView() {
       slots.find((slot) => slot.id === selectedSlotId && slot.available) ?? null;
     const openSlots = slots.filter((slot) => slot.available).length;
     const total = selectedSlot ? (selectedSlot.price ?? turf.pricePerHour) : null;
-    const canBook = selectedSlot !== null && !checkingOut && !authLoading;
+    // The API only accepts bookings from player accounts.
+    const requiresPlayerAccount = user !== null && user.role !== "player";
+    const canBook =
+      selectedSlot !== null && !checkingOut && !authLoading && !requiresPlayerAccount;
 
     content = (
       <>
@@ -588,6 +634,12 @@ export default function TurfDetailView() {
                   </div>
                 ) : (
                   <>
+                    {slotsAreEstimated ? (
+                      <p className="mb-3 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs leading-5 text-slate-500 ring-1 ring-slate-200 ring-inset">
+                        Standard hourly slots are shown for this pitch. Availability is
+                        confirmed when you check out.
+                      </p>
+                    ) : null}
                     <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
                       <span className="inline-flex items-center gap-1.5">
                         <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
@@ -723,10 +775,17 @@ export default function TurfDetailView() {
                 )}
               </button>
 
-              <p className="mt-3 text-center text-xs leading-5 text-slate-500">
-                {selectedSlot
-                  ? "You'll be redirected to Stripe's secure checkout to complete payment."
-                  : "Choose an available time slot to continue."}
+              <p
+                className={cn(
+                  "mt-3 text-center text-xs leading-5",
+                  requiresPlayerAccount ? "text-amber-700" : "text-slate-500",
+                )}
+              >
+                {requiresPlayerAccount
+                  ? "Only player accounts can book pitches. Sign in with a player account to complete this booking."
+                  : selectedSlot
+                    ? "You'll be redirected to Stripe's secure checkout to complete payment."
+                    : "Choose an available time slot to continue."}
               </p>
               <p className="mt-2 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
                 <LockIcon className="h-3 w-3" />

@@ -1,15 +1,17 @@
-import { formatTimeLabel } from "@/lib/format";
+import { formatTimeLabel, toDateInputValue } from "@/lib/format";
 
 /** Public turf discovery + booking helpers: types, query (de)serialisation and tolerant API parsers. */
 
 export const TURFS_PAGE_SIZE = 9;
 
+/** Sort values accepted by `GET /turfs`; `""` lets the API apply its default order. */
 export const TURF_SORT_OPTIONS = [
   { value: "", label: "Recommended" },
   { value: "price_asc", label: "Price: low to high" },
   { value: "price_desc", label: "Price: high to low" },
   { value: "rating_desc", label: "Top rated" },
   { value: "newest", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
 ] as const;
 
 export type TurfSort = (typeof TURF_SORT_OPTIONS)[number]["value"];
@@ -368,12 +370,91 @@ export function parseTurfDetail(payload: unknown): Turf | null {
 
 export interface TimeSlot {
   id: string;
+  /** 24-hour wall-clock time, e.g. "18:00". */
   startTime: string;
+  /** 24-hour wall-clock time, e.g. "19:00". */
   endTime: string;
   startLabel: string;
   endLabel: string;
   price: number | null;
   available: boolean;
+}
+
+/** Normalises "9:00", "09:00:00" or an ISO date-time to "HH:mm"; returns null when unparseable. */
+export function normalizeClockTime(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  const plain = /^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(trimmed);
+  const match = plain ?? /T(\d{2}):(\d{2})/.exec(trimmed);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
+const DEFAULT_OPEN_MINUTES = 8 * 60;
+const DEFAULT_CLOSE_MINUTES = 22 * 60;
+
+function parseClockMinutes(value: string | null | undefined): number | null {
+  const normalized = normalizeClockTime(value);
+  if (!normalized) return null;
+  const [hours, minutes] = normalized.split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+function formatClockMinutes(totalMinutes: number): string {
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
+/**
+ * Builds standard one-hour slots for a day from a turf's opening hours.
+ * Used as a fallback when the API has no availability endpoint configured:
+ * the backend still validates overlapping bookings at checkout.
+ */
+export function generateHourlySlots(
+  openTime?: string | null,
+  closeTime?: string | null,
+): TimeSlot[] {
+  const parsedOpen = parseClockMinutes(openTime);
+  const parsedClose = parseClockMinutes(closeTime);
+
+  let start = parsedOpen !== null ? parsedOpen : DEFAULT_OPEN_MINUTES;
+  let end = parsedClose !== null ? parsedClose : DEFAULT_CLOSE_MINUTES;
+  if (end <= start) {
+    // Missing or inconsistent opening hours: fall back to the default window.
+    start = DEFAULT_OPEN_MINUTES;
+    end = DEFAULT_CLOSE_MINUTES;
+  }
+
+  const slots: TimeSlot[] = [];
+  for (let minutes = start; minutes + 60 <= end; minutes += 60) {
+    const startTime = formatClockMinutes(minutes);
+    const endTime = formatClockMinutes(minutes + 60);
+    slots.push({
+      id: `${startTime}-${endTime}`,
+      startTime,
+      endTime,
+      startLabel: formatTimeLabel(startTime),
+      endLabel: formatTimeLabel(endTime),
+      price: null,
+      available: true,
+    });
+  }
+  return slots;
+}
+
+/** Drops slots that have already started when `date` (YYYY-MM-DD) is today. */
+export function filterPastSlots(slots: TimeSlot[], date: string): TimeSlot[] {
+  const now = new Date();
+  if (date !== toDateInputValue(now)) return slots;
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  return slots.filter((slot) => {
+    const startMinutes = parseClockMinutes(slot.startTime);
+    return startMinutes === null || startMinutes > nowMinutes;
+  });
 }
 
 const UNAVAILABLE_STATUSES = new Set([
@@ -424,12 +505,16 @@ export function parseAvailability(payload: unknown): TimeSlot[] {
   extractSlotArray(payload).forEach((item, index) => {
     if (!isRecord(item)) return;
 
-    const startTime =
+    const rawStart =
       firstString(item.startTime, item.start_time, item.start, item.from, item.startsAt, item.starts_at) ??
       "";
-    const endTime =
+    const rawEnd =
       firstString(item.endTime, item.end_time, item.end, item.to, item.endsAt, item.ends_at) ?? "";
-    if (!startTime && !endTime) return;
+    if (!rawStart && !rawEnd) return;
+
+    // Keep HH:mm wall-clock values so they can be posted back to `/bookings/checkout`.
+    const startTime = normalizeClockTime(rawStart) ?? rawStart;
+    const endTime = normalizeClockTime(rawEnd) ?? rawEnd;
 
     const match = /^(\d{1,2}):(\d{2})/.exec(startTime);
     const sortKey = match ? Number(match[1]) * 60 + Number(match[2]) : null;
