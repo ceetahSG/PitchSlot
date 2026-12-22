@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import Booking from '../models/Booking.js';
 import Turf from '../models/Turf.js';
 
 const OBJECT_ID_PATTERN = /^[0-9a-fA-F]{24}$/;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 100;
@@ -54,6 +56,19 @@ const isValidObjectId = (value) =>
 const isBlank = (value) =>
   value === undefined || (typeof value === 'string' && value.trim() === '');
 
+/** Parses `YYYY-MM-DD` into the UTC-midnight date stored on bookings. */
+const parseDateOnly = (value) => {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  if (!DATE_PATTERN.test(raw)) return null;
+
+  const date = new Date(`${raw}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== raw) {
+    return null;
+  }
+  return date;
+};
+
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const formatValidationError = (error) => ({
@@ -65,7 +80,7 @@ const formatValidationError = (error) => ({
 });
 
 const canManageTurf = (user, turf) =>
-  user.role === 'admin' || String(turf.ownerId) === String(user._id);
+  user.role === 'admin' || String(turf.ownerId) === String(user.id ?? user._id);
 
 const parsePrice = (value) => {
   if (isBlank(value)) return undefined;
@@ -165,6 +180,37 @@ const getTurf = async (req, res) => {
   return res.status(200).json({ turf });
 };
 
+const getTurfAvailability = async (req, res) => {
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(400).json({ message: 'Invalid turf id' });
+  }
+
+  const date = parseDateOnly(req.query?.date);
+  if (!date) {
+    return res.status(400).json({ message: 'date must be in YYYY-MM-DD format' });
+  }
+
+  const turfExists = await Turf.exists({ _id: id });
+  if (!turfExists) {
+    return res.status(404).json({ message: 'Turf not found' });
+  }
+
+  // Public response: only time ranges, never player or booking details.
+  const bookings = await Booking.find({
+    turfId: id,
+    date,
+    status: { $ne: 'cancelled' },
+  })
+    .select({ _id: 0, startTime: 1, endTime: 1 })
+    .sort({ startTime: 1 })
+    .lean();
+
+  return res.status(200).json({
+    bookedSlots: bookings.map(({ startTime, endTime }) => ({ startTime, endTime })),
+  });
+};
+
 const createTurf = async (req, res) => {
   const parsed = createTurfSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -221,6 +267,7 @@ const deleteTurf = async (req, res) => {
 export {
   listTurfs,
   getTurf,
+  getTurfAvailability,
   createTurf,
   updateTurf,
   deleteTurf,

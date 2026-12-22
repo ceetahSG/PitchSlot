@@ -1,10 +1,17 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import ErrorAlert from "@/components/ErrorAlert";
 import Spinner from "@/components/Spinner";
-import { ChevronDownIcon } from "@/components/icons";
+import { AlertCircleIcon, ChevronDownIcon } from "@/components/icons";
 import { api, getApiErrorMessage } from "@/lib/api";
+import { uploadProfileImage as uploadImageToImgbb } from "@/lib/profile";
 import { parseOwnerTurfPayload, type OwnerTurf } from "./ownerData";
 
 interface TurfFormValues {
@@ -13,9 +20,20 @@ interface TurfFormValues {
   pricePerHour: string;
   description: string;
   amenities: string;
-  images: string;
   status: "active" | "inactive";
 }
+
+interface TurfImageItem {
+  id: string;
+  previewUrl: string;
+  file?: File;
+  url?: string;
+}
+
+type SavingStage = "idle" | "uploading" | "saving";
+
+const MAX_TURF_IMAGES = 5;
+const MAX_TURF_IMAGE_BYTES = 5 * 1024 * 1024;
 
 const FIELD_LABEL =
   "mb-1.5 block text-xs font-semibold tracking-wide text-slate-500 uppercase";
@@ -31,7 +49,6 @@ function initialValues(turf: OwnerTurf | null): TurfFormValues {
     pricePerHour: turf !== null ? String(turf.pricePerHour) : "",
     description: turf?.description ?? "",
     amenities: turf?.amenities.join(", ") ?? "",
-    images: turf?.images.join("\n") ?? "",
     status: turf?.status ?? "active",
   };
 }
@@ -41,6 +58,11 @@ function splitList(value: string, separator: RegExp): string[] {
     .split(separator)
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function getModalErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim();
+  return getApiErrorMessage(error, fallback);
 }
 
 /** Accessible add/edit form modal for a single turf. */
@@ -57,8 +79,27 @@ export default function TurfFormModal({
 }) {
   const isEdit = turf !== null;
   const [values, setValues] = useState<TurfFormValues>(() => initialValues(turf));
-  const [saving, setSaving] = useState(false);
+  const [images, setImages] = useState<TurfImageItem[]>(() =>
+    (turf?.images ?? []).map((url, index) => ({
+      id: `existing-${index}`,
+      previewUrl: url,
+      url,
+    })),
+  );
+  const [savingStage, setSavingStage] = useState<SavingStage>("idle");
   const [error, setError] = useState<string | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const blobUrlsRef = useRef<string[]>([]);
+  const nextImageIdRef = useRef(0);
+  const saving = savingStage !== "idle";
+
+  useEffect(() => {
+    return () => {
+      for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
+      blobUrlsRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -73,6 +114,58 @@ export default function TurfFormModal({
     value: TurfFormValues[K],
   ) {
     setValues((previous) => ({ ...previous, [field]: value }));
+  }
+
+  function handleFilesSelected(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const selected = Array.from(input.files ?? []);
+    input.value = "";
+    if (selected.length === 0) return;
+
+    setImageError(null);
+
+    if (selected.some((file) => file.type && !file.type.startsWith("image/"))) {
+      setImageError("Only image files can be uploaded.");
+      return;
+    }
+
+    if (images.length + selected.length > MAX_TURF_IMAGES) {
+      setImageError(
+        `You can upload up to ${MAX_TURF_IMAGES} images per pitch. Remove some images before selecting more.`,
+      );
+      return;
+    }
+
+    const oversized = selected.find((file) => file.size > MAX_TURF_IMAGE_BYTES);
+    if (oversized) {
+      setImageError(
+        `"${oversized.name}" is larger than 5 MB. Each image must be 5 MB or smaller.`,
+      );
+      return;
+    }
+
+    const added = selected.map((file) => {
+      const previewUrl = URL.createObjectURL(file);
+      blobUrlsRef.current.push(previewUrl);
+      return {
+        id: `new-${nextImageIdRef.current++}`,
+        previewUrl,
+        file,
+      };
+    });
+    setImages((previous) => [...previous, ...added]);
+  }
+
+  function handleRemoveImage(id: string) {
+    const target = images.find((item) => item.id === id);
+    if (target?.file) {
+      URL.revokeObjectURL(target.previewUrl);
+      blobUrlsRef.current = blobUrlsRef.current.filter(
+        (url) => url !== target.previewUrl,
+      );
+    }
+    setImages((previous) => previous.filter((item) => item.id !== id));
+    setImageError(null);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -99,17 +192,48 @@ export default function TurfFormModal({
       setError("Enter a valid hourly price of 0 or more.");
       return;
     }
+    if (images.length > MAX_TURF_IMAGES) {
+      setImageError(
+        `You can upload up to ${MAX_TURF_IMAGES} images per pitch. Remove ${
+          images.length - MAX_TURF_IMAGES
+        } before saving.`,
+      );
+      return;
+    }
 
-    setSaving(true);
+    const selectedFiles = images.flatMap((item) => (item.file ? [item.file] : []));
     setError(null);
+    setImageError(null);
+    setSavingStage(selectedFiles.length > 0 ? "uploading" : "saving");
 
+    let uploadedUrls: string[] = [];
+    if (selectedFiles.length > 0) {
+      try {
+        const apiKey = process.env.NEXT_PUBLIC_IMGBB_API_KEY ?? "";
+        uploadedUrls = await Promise.all(
+          selectedFiles.map((file) => uploadImageToImgbb(file, apiKey)),
+        );
+      } catch (uploadError: unknown) {
+        setImageError(
+          getModalErrorMessage(
+            uploadError,
+            "We couldn't upload your images. Please try again.",
+          ),
+        );
+        setSavingStage("idle");
+        return;
+      }
+      setSavingStage("saving");
+    }
+
+    const existingUrls = images.flatMap((item) => (item.url ? [item.url] : []));
     const payload = {
       name,
       location,
       pricePerHour: price,
       description: values.description.trim(),
       amenities: splitList(values.amenities, /[,\n]+/),
-      images: splitList(values.images, /\r?\n+/),
+      images: [...existingUrls, ...uploadedUrls],
       status: values.status,
     };
 
@@ -123,20 +247,20 @@ export default function TurfFormModal({
       const saved = parseOwnerTurfPayload(response, ownerId);
       if (!saved) {
         setError("The server returned an unexpected response. Please try again.");
-        setSaving(false);
+        setSavingStage("idle");
         return;
       }
       onSaved(saved);
     } catch (requestError: unknown) {
       setError(
-        getApiErrorMessage(
+        getModalErrorMessage(
           requestError,
           isEdit
             ? "We couldn't update this pitch. Please try again."
             : "We couldn't add this pitch. Please try again.",
         ),
       );
-      setSaving(false);
+      setSavingStage("idle");
     }
   }
 
@@ -181,7 +305,11 @@ export default function TurfFormModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+        <form
+          onSubmit={handleSubmit}
+          aria-busy={saving || undefined}
+          className="flex min-h-0 flex-1 flex-col"
+        >
           <div className="space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
             {error ? <ErrorAlert message={error} /> : null}
 
@@ -308,18 +436,99 @@ export default function TurfFormModal({
 
             <div>
               <label htmlFor="turf-images" className={FIELD_LABEL}>
-                Image URLs <span className="font-normal normal-case">(optional)</span>
+                Images{" "}
+                <span className="font-normal normal-case">
+                  (optional, up to {MAX_TURF_IMAGES})
+                </span>
               </label>
-              <textarea
+              <input
+                ref={fileInputRef}
                 id="turf-images"
-                rows={2}
-                placeholder={"https://example.com/pitch-1.jpg\nhttps://example.com/pitch-2.jpg"}
-                value={values.images}
-                onChange={(event) => updateField("images", event.target.value)}
-                className={FIELD_TEXTAREA}
+                name="images"
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={handleFilesSelected}
+                disabled={saving}
+                className="sr-only"
               />
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-700">
+                      Upload pitch photos
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                      PNG, JPG, GIF, or WebP. Up to {MAX_TURF_IMAGES} images, 5 MB
+                      each.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={saving || images.length >= MAX_TURF_IMAGES}
+                    className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-white px-3 text-xs font-semibold text-emerald-700 shadow-sm transition hover:bg-emerald-50 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {images.length >= MAX_TURF_IMAGES
+                      ? "Limit reached"
+                      : images.length > 0
+                        ? "Add images"
+                        : "Choose images"}
+                  </button>
+                </div>
+              </div>
+              {imageError ? (
+                <p
+                  role="alert"
+                  className="mt-2 flex items-start gap-1.5 text-xs font-medium text-red-600"
+                >
+                  <AlertCircleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{imageError}</span>
+                </p>
+              ) : null}
+              {images.length > 0 ? (
+                <ul
+                  aria-label="Selected turf images"
+                  className="mt-3 grid grid-cols-3 gap-2.5 sm:grid-cols-5"
+                >
+                  {images.map((item, index) => {
+                    const label = item.file
+                      ? item.file.name
+                      : `image ${index + 1}`;
+                    return (
+                      <li
+                        key={item.id}
+                        className="relative aspect-[4/3] overflow-hidden rounded-lg border border-slate-200 bg-slate-100"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element -- previews can be blob or external URLs */}
+                        <img
+                          src={item.previewUrl}
+                          alt={
+                            item.file
+                              ? item.file.name
+                              : `Turf image ${index + 1}`
+                          }
+                          className="h-full w-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveImage(item.id)}
+                          disabled={saving}
+                          aria-label={`Remove ${label}`}
+                          className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-slate-950/70 text-sm leading-none text-white shadow-sm transition hover:bg-slate-950 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          ×
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
               <p className="mt-1.5 text-xs text-slate-400">
-                Paste one image URL per line.
+                {images.length > 0
+                  ? `${images.length}/${MAX_TURF_IMAGES} images selected. `
+                  : ""}
+                Selected images are uploaded when you save.
               </p>
             </div>
           </div>
@@ -339,13 +548,15 @@ export default function TurfFormModal({
               className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
             >
               {saving ? <Spinner className="h-4 w-4" /> : null}
-              {saving
-                ? isEdit
-                  ? "Saving…"
-                  : "Adding…"
-                : isEdit
-                  ? "Save changes"
-                  : "Add turf"}
+              {savingStage === "uploading"
+                ? "Uploading images…"
+                : saving
+                  ? isEdit
+                    ? "Saving…"
+                    : "Adding…"
+                  : isEdit
+                    ? "Save changes"
+                    : "Add turf"}
             </button>
           </div>
         </form>

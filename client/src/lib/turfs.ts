@@ -409,11 +409,7 @@ function formatClockMinutes(totalMinutes: number): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
-/**
- * Builds standard one-hour slots for a day from a turf's opening hours.
- * Used as a fallback when the API has no availability endpoint configured:
- * the backend still validates overlapping bookings at checkout.
- */
+/** Builds standard one-hour candidate slots from a turf's opening hours. */
 export function generateHourlySlots(
   openTime?: string | null,
   closeTime?: string | null,

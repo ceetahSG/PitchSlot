@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import ErrorAlert from "@/components/ErrorAlert";
@@ -38,7 +38,7 @@ import {
   extractCheckoutUrl,
   filterPastSlots,
   generateHourlySlots,
-  parseAvailability,
+  normalizeClockTime,
   parseTurfDetail,
   type TimeSlot,
   type Turf,
@@ -95,17 +95,38 @@ type TurfLoadState =
   | { key: string; status: "error"; message: string };
 
 type SlotsLoadState =
-  | { key: string; status: "success"; slots: TimeSlot[] }
-  /** The API has no availability endpoint (404/405/501): use standard hourly slots. */
-  | { key: string; status: "fallback" }
+  | { key: string; status: "success"; bookedSlots: BookedSlot[] }
   | { key: string; status: "error"; message: string };
 
-/** Availability endpoint is considered absent when the API doesn't implement it. */
-function isMissingAvailabilityEndpoint(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    (error.status === 404 || error.status === 405 || error.status === 501)
-  );
+interface BookedSlot {
+  startTime: string;
+  endTime: string;
+}
+
+function isAvailabilityRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseBookedSlots(payload: unknown): BookedSlot[] {
+  if (!isAvailabilityRecord(payload) || !Array.isArray(payload.bookedSlots)) {
+    throw new ApiError("The server returned invalid availability data.", 502);
+  }
+
+  return payload.bookedSlots.map((value) => {
+    if (!isAvailabilityRecord(value)) {
+      throw new ApiError("The server returned invalid availability data.", 502);
+    }
+
+    const startTime =
+      typeof value.startTime === "string" ? normalizeClockTime(value.startTime) : null;
+    const endTime =
+      typeof value.endTime === "string" ? normalizeClockTime(value.endTime) : null;
+    if (!startTime || !endTime || endTime <= startTime) {
+      throw new ApiError("The server returned invalid availability data.", 502);
+    }
+
+    return { startTime, endTime };
+  });
 }
 
 export default function TurfDetailView() {
@@ -124,6 +145,7 @@ export default function TurfDetailView() {
   const [selectedSlotId, setSelectedSlotId] = useState<string | null>(() =>
     searchParams.get("slot"),
   );
+  const selectedSlotIdRef = useRef(selectedSlotId);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
 
   const [checkingOut, setCheckingOut] = useState(false);
@@ -181,20 +203,29 @@ export default function TurfDetailView() {
   const slotsLoading = slotsCurrent === null;
   const slotsError = slotsCurrent?.status === "error" ? slotsCurrent.message : null;
 
-  // When no availability API exists, derive standard hourly slots from the turf's hours.
   const loadedTurf = turfCurrent?.status === "success" ? turfCurrent.turf : null;
-  const fallbackSlots = useMemo(
+  const candidateSlots = useMemo(
     () =>
-      slotsCurrent?.status === "fallback"
-        ? filterPastSlots(
-            generateHourlySlots(loadedTurf?.openTime, loadedTurf?.closeTime),
-            selectedDate,
-          )
-        : [],
-    [slotsCurrent?.status, loadedTurf?.openTime, loadedTurf?.closeTime, selectedDate],
+      filterPastSlots(
+        generateHourlySlots(loadedTurf?.openTime, loadedTurf?.closeTime),
+        selectedDate,
+      ),
+    [loadedTurf?.openTime, loadedTurf?.closeTime, selectedDate],
   );
-  const slotsAreEstimated = slotsCurrent?.status === "fallback";
-  const slots = slotsCurrent?.status === "success" ? slotsCurrent.slots : fallbackSlots;
+  const bookedSlots = useMemo(
+    () => (slotsCurrent?.status === "success" ? slotsCurrent.bookedSlots : []),
+    [slotsCurrent],
+  );
+  const slots = useMemo(
+    () =>
+      candidateSlots.map((slot) => ({
+        ...slot,
+        available: !bookedSlots.some(
+          (booked) => slot.startTime < booked.endTime && slot.endTime > booked.startTime,
+        ),
+      })),
+    [bookedSlots, candidateSlots],
+  );
 
   useEffect(() => {
     if (!turfId) return;
@@ -207,14 +238,26 @@ export default function TurfDetailView() {
       )
       .then((payload) => {
         if (controller.signal.aborted) return;
-        setSlotsState({ key: slotsKey, status: "success", slots: parseAvailability(payload) });
+        const nextBookedSlots = parseBookedSlots(payload);
+        const activeSlotId = selectedSlotIdRef.current;
+        if (activeSlotId) {
+          const activeSlot = candidateSlots.find((slot) => slot.id === activeSlotId);
+          const isBooked =
+            !activeSlot ||
+            nextBookedSlots.some(
+              (booked) =>
+                activeSlot.startTime < booked.endTime && activeSlot.endTime > booked.startTime,
+            );
+          if (isBooked) {
+            selectedSlotIdRef.current = null;
+            setSelectedSlotId(null);
+            syncBookingUrl(selectedDate, null);
+          }
+        }
+        setSlotsState({ key: slotsKey, status: "success", bookedSlots: nextBookedSlots });
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted || isAbortError(error)) return;
-        if (isMissingAvailabilityEndpoint(error)) {
-          setSlotsState({ key: slotsKey, status: "fallback" });
-          return;
-        }
         setSlotsState({
           key: slotsKey,
           status: "error",
@@ -226,7 +269,7 @@ export default function TurfDetailView() {
       });
 
     return () => controller.abort();
-  }, [slotsKey, turfId, selectedDate]);
+  }, [candidateSlots, slotsKey, turfId, selectedDate]);
 
   // If the browser restores this page from its back/forward cache after the Stripe
   // redirect, make sure the button isn't stuck in its loading state.
@@ -242,6 +285,7 @@ export default function TurfDetailView() {
   function handleDateChange(nextDate: string) {
     if (!parseDateInput(nextDate) || nextDate === selectedDate) return;
     setSelectedDate(nextDate);
+    selectedSlotIdRef.current = null;
     setSelectedSlotId(null);
     setCheckoutError(null);
     syncBookingUrl(nextDate, null);
@@ -250,6 +294,7 @@ export default function TurfDetailView() {
   function handleSelectSlot(slot: TimeSlot) {
     if (!slot.available) return;
     const nextSlotId = selectedSlotId === slot.id ? null : slot.id;
+    selectedSlotIdRef.current = nextSlotId;
     setSelectedSlotId(nextSlotId);
     setCheckoutError(null);
     syncBookingUrl(selectedDate, nextSlotId);
@@ -266,7 +311,7 @@ export default function TurfDetailView() {
   async function handleCheckout() {
     const turf = turfCurrent?.status === "success" ? turfCurrent.turf : null;
     const selectedSlot = slots.find((slot) => slot.id === selectedSlotId && slot.available);
-    if (!turf || !selectedSlot || checkingOut) return;
+    if (slotsCurrent?.status !== "success" || !turf || !selectedSlot || checkingOut) return;
 
     if (authLoading) return;
     if (!user) {
@@ -368,7 +413,9 @@ export default function TurfDetailView() {
     const currency = turf.currency;
     const activeImage = turf.images[activeImageIndex] ?? turf.images[0] ?? null;
     const selectedSlot =
-      slots.find((slot) => slot.id === selectedSlotId && slot.available) ?? null;
+      slotsCurrent?.status === "success"
+        ? (slots.find((slot) => slot.id === selectedSlotId && slot.available) ?? null)
+        : null;
     const openSlots = slots.filter((slot) => slot.available).length;
     const total = selectedSlot ? (selectedSlot.price ?? turf.pricePerHour) : null;
     // The API only accepts bookings from player accounts.
@@ -529,7 +576,7 @@ export default function TurfDetailView() {
                     Pick a date &amp; time
                   </h2>
                   <p className="mt-1 text-sm text-slate-500">
-                    Open slots for {formatDateLong(selectedDate)}.
+                    Availability for {formatDateLong(selectedDate)}.
                   </p>
                 </div>
                 <div>
@@ -634,12 +681,6 @@ export default function TurfDetailView() {
                   </div>
                 ) : (
                   <>
-                    {slotsAreEstimated ? (
-                      <p className="mb-3 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs leading-5 text-slate-500 ring-1 ring-slate-200 ring-inset">
-                        Standard hourly slots are shown for this pitch. Availability is
-                        confirmed when you check out.
-                      </p>
-                    ) : null}
                     <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
                       <span className="inline-flex items-center gap-1.5">
                         <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
