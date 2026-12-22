@@ -23,6 +23,7 @@ const userSchema = new mongoose.Schema(
       unique: true,
       sparse: true,
       trim: true,
+      set: (value) => (value === '' ? undefined : value),
     },
     role: {
       type: String,
