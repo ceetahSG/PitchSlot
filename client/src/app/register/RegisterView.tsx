@@ -9,10 +9,39 @@ import FormField from "@/components/FormField";
 import FullPageLoader from "@/components/FullPageLoader";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import SubmitButton from "@/components/SubmitButton";
-import { ArrowRightIcon, LockIcon, MailIcon, UserIcon } from "@/components/icons";
+import {
+  ArrowRightIcon,
+  BuildingIcon,
+  LockIcon,
+  MailIcon,
+  UserIcon,
+} from "@/components/icons";
 import { useAuth } from "@/context/AuthContext";
 import { authClient } from "@/lib/auth-client";
-import { getAuthErrorMessage, normalizeUser, resolvePostAuthPath } from "@/lib/auth";
+import { getAuthErrorMessage, resolvePostAuthPath } from "@/lib/auth";
+import { cn } from "@/lib/cn";
+
+type SignupRole = "player" | "owner";
+
+const ROLE_OPTIONS: Array<{
+  value: SignupRole;
+  title: string;
+  description: string;
+  icon: typeof UserIcon;
+}> = [
+  {
+    value: "player",
+    title: "Player",
+    description: "Book pitches & track games",
+    icon: UserIcon,
+  },
+  {
+    value: "owner",
+    title: "Turf Owner",
+    description: "List pitches & manage bookings",
+    icon: BuildingIcon,
+  },
+];
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -23,6 +52,9 @@ export default function RegisterView() {
   const { user, loading } = useAuth();
   const { refetch } = authClient.useSession();
 
+  const [role, setRole] = useState<SignupRole>(
+    searchParams.get("role") === "owner" ? "owner" : "player",
+  );
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -58,10 +90,11 @@ export default function RegisterView() {
     setError(null);
     setSubmitting(true);
     try {
-      const { data, error: authError } = await authClient.signUp.email({
+      const { error: authError } = await authClient.signUp.email({
         name: trimmedName,
         email: trimmedEmail,
         password,
+        role,
       });
       if (authError) {
         setError(
@@ -71,10 +104,9 @@ export default function RegisterView() {
       }
 
       setPassword("");
-      const createdUser = normalizeUser(data?.user);
       // Make sure the shared session atom is populated before navigating to a protected route.
       await refetch();
-      router.replace(resolvePostAuthPath(createdUser?.role, redirectParam));
+      router.replace(resolvePostAuthPath(role, redirectParam));
     } catch (err) {
       setError(getAuthErrorMessage(err, "We couldn't create your account. Please try again."));
     } finally {
@@ -123,6 +155,60 @@ export default function RegisterView() {
         {error ? <ErrorAlert message={error} /> : null}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <fieldset disabled={submitting}>
+            <legend className="mb-1.5 block text-sm font-medium text-slate-700">
+              I&apos;m signing up as
+            </legend>
+            <div className="grid grid-cols-2 gap-3">
+              {ROLE_OPTIONS.map((option) => {
+                const active = role === option.value;
+                const Icon = option.icon;
+                return (
+                  <label
+                    key={option.value}
+                    className={cn(
+                      "relative flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-emerald-500 has-[:focus-visible]:ring-offset-2",
+                      active
+                        ? "border-emerald-500 bg-emerald-50/70 ring-4 ring-emerald-500/10"
+                        : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50",
+                      submitting && "cursor-not-allowed opacity-60",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="role"
+                      value={option.value}
+                      checked={active}
+                      onChange={() => setRole(option.value)}
+                      className="sr-only"
+                    />
+                    <span
+                      className={cn(
+                        "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
+                        active ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-500",
+                      )}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0">
+                      <span
+                        className={cn(
+                          "block text-sm font-semibold",
+                          active ? "text-emerald-950" : "text-slate-800",
+                        )}
+                      >
+                        {option.title}
+                      </span>
+                      <span className="mt-0.5 block text-xs leading-4 text-slate-500">
+                        {option.description}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+
           <FormField
             label="Full name"
             name="name"

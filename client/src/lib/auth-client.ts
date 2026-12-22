@@ -1,5 +1,5 @@
 import { createAuthClient } from "better-auth/react";
-import { jwtClient } from "better-auth/client/plugins";
+import { inferAdditionalFields, jwtClient } from "better-auth/client/plugins";
 
 /**
  * Server origin used by Better Auth (its endpoints live under `/api/auth`).
@@ -16,5 +16,23 @@ export const NEXT_PUBLIC_API_URL = (
 
 export const authClient = createAuthClient({
   baseURL: NEXT_PUBLIC_API_URL,
-  plugins: [jwtClient()],
+  plugins: [
+    jwtClient(),
+    inferAdditionalFields({
+      user: {
+        role: {
+          type: "string",
+          required: false,
+          defaultValue: "player",
+          input: true,
+        },
+        isBlocked: {
+          type: "boolean",
+          required: false,
+          defaultValue: false,
+          input: false,
+        },
+      },
+    }),
+  ],
 });
