@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import DashboardView from "@/components/DashboardView";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import OwnerDashboardView from "./OwnerDashboardView";
 
 export const metadata: Metadata = {
   title: "Owner dashboard",
@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 export default function OwnerDashboardPage() {
   return (
     <ProtectedRoute allowedRoles={["owner"]}>
-      <DashboardView role="owner" />
+      <OwnerDashboardView />
     </ProtectedRoute>
   );
 }
