@@ -1,4 +1,5 @@
 import Link from "next/link";
+import RoleBasedAction from "@/components/RoleBasedAction";
 import SiteFooter from "@/components/SiteFooter";
 import SiteHeader from "@/components/SiteHeader";
 import {
@@ -215,20 +216,24 @@ export default function HomePage() {
                 securely with Stripe, and get back to the game — no calls, no waiting.
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-                <Link
-                  href="/turfs"
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 text-sm font-semibold text-slate-950 shadow-lg shadow-emerald-950/40 transition hover:bg-emerald-400 focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 focus-visible:outline-none"
-                >
-                  Find a pitch
-                  <ArrowRightIcon className="h-4 w-4" />
-                </Link>
-                <Link
-                  href="/register?role=owner"
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-6 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 focus-visible:outline-none"
-                >
-                  <BuildingIcon className="h-4 w-4" />
-                  List your venue
-                </Link>
+                <RoleBasedAction role="player">
+                  <Link
+                    href="/turfs"
+                    className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 text-sm font-semibold text-slate-950 shadow-lg shadow-emerald-950/40 transition hover:bg-emerald-400 focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 focus-visible:outline-none"
+                  >
+                    Find a pitch
+                    <ArrowRightIcon className="h-4 w-4" />
+                  </Link>
+                </RoleBasedAction>
+                <RoleBasedAction role="owner">
+                  <Link
+                    href="/register?role=owner"
+                    className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-6 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 focus-visible:outline-none"
+                  >
+                    <BuildingIcon className="h-4 w-4" />
+                    List your venue
+                  </Link>
+                </RoleBasedAction>
               </div>
               <ul className="mt-9 flex flex-wrap gap-x-6 gap-y-2.5 text-sm text-slate-300">
                 <li className="inline-flex items-center gap-2">
@@ -361,13 +366,15 @@ export default function HomePage() {
                 </ul>
               </div>
               <div className="flex shrink-0 flex-col gap-3 sm:flex-row lg:flex-col xl:flex-row">
-                <Link
-                  href="/register?role=owner"
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-white px-6 text-sm font-semibold text-emerald-800 shadow-sm transition hover:bg-emerald-50 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800 focus-visible:outline-none"
-                >
-                  List your venue
-                  <ArrowRightIcon className="h-4 w-4" />
-                </Link>
+                <RoleBasedAction role="owner">
+                  <Link
+                    href="/register?role=owner"
+                    className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-white px-6 text-sm font-semibold text-emerald-800 shadow-sm transition hover:bg-emerald-50 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800 focus-visible:outline-none"
+                  >
+                    List your venue
+                    <ArrowRightIcon className="h-4 w-4" />
+                  </Link>
+                </RoleBasedAction>
                 <Link
                   href="/login"
                   className="inline-flex h-12 items-center justify-center rounded-xl border border-white/25 bg-white/5 px-6 text-sm font-semibold text-white backdrop-blur-sm transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800 focus-visible:outline-none"
