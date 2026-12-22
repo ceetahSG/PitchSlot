@@ -1,18 +1,20 @@
-import mongoose from 'mongoose';
-import { MongoClient } from 'mongodb';
-import './env.js';
+import mongoose from "mongoose";
+import { MongoClient } from "mongodb";
+import "./env.js";
 
 const uri = process.env.MONGODB_URI;
 if (!uri) {
-  throw new Error('MONGODB_URI is not defined');
+  throw new Error("MONGODB_URI is not defined");
 }
 
+const DB_NAME = "PitchSlot";
+
 export const client = new MongoClient(uri);
-export const db = client.db();
+export const db = client.db(DB_NAME);
 
 export const connectDB = async () => {
   await client.connect();
-  await mongoose.connect(uri);
+  await mongoose.connect(uri, { dbName: DB_NAME });
   console.log(`MongoDB connected: ${mongoose.connection.host}`);
 };
 
