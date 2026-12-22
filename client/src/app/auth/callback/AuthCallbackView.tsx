@@ -1,18 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import FullPageLoader from "@/components/FullPageLoader";
 import { LogoMark } from "@/components/Logo";
 import { AlertCircleIcon, ArrowLeftIcon } from "@/components/icons";
 import { useAuth } from "@/context/AuthContext";
-import { tokenStore } from "@/lib/api";
-import { resolvePostAuthPath } from "@/lib/auth";
+import { getSafeRedirect, resolvePostAuthPath } from "@/lib/auth";
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   access_denied: "Google sign-in was cancelled. No changes were made to your account.",
   google: "We couldn't verify your Google account. Please try again.",
+  state_mismatch: "Your Google sign-in session expired. Please try again.",
+  state_not_found: "Your Google sign-in session expired. Please try again.",
+  please_restart_the_process: "Your Google sign-in session expired. Please try again.",
 };
 
 function describeOAuthError(code: string): string {
@@ -24,44 +26,38 @@ function describeOAuthError(code: string): string {
 }
 
 /**
- * Landing page for the redirect Google OAuth fallback
- * (`GET {API_URL}/auth/google?redirect_uri={origin}/auth/callback`).
- * Reads an optional `?token=` from the backend, loads the session, and forwards
- * the user to their `redirect` target or role dashboard.
+ * Landing page Better Auth redirects to after Google OAuth
+ * (`signIn.social({ provider: "google", callbackURL })`).
+ * Waits for the session, then forwards the user to their safe `redirect`
+ * target or role dashboard. OAuth failures arrive as `?error=<code>`.
  */
 export default function AuthCallbackView() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { refreshUser } = useAuth();
-  const startedRef = useRef(false);
-  const [failedMessage, setFailedMessage] = useState<string | null>(null);
+  const { user, loading } = useAuth();
 
   const errorCode = searchParams.get("error");
-  const message = errorCode ? describeOAuthError(errorCode) : failedMessage;
+  const redirectParam = searchParams.get("redirect");
+  const safeRedirect = getSafeRedirect(redirectParam);
+
+  const message = errorCode
+    ? describeOAuthError(errorCode)
+    : !loading && !user
+      ? "We couldn't complete the Google sign-in. Your session may have expired — please try again."
+      : null;
 
   useEffect(() => {
-    if (errorCode || startedRef.current) return;
-    startedRef.current = true;
-
-    // Some backends redirect with ?token=...; store it so the Bearer fallback works.
-    const token = searchParams.get("token") ?? searchParams.get("access_token");
-    if (token) tokenStore.set(token);
-
-    void (async () => {
-      const user = await refreshUser();
-      if (user) {
-        router.replace(resolvePostAuthPath(user.role, searchParams.get("redirect")));
-      } else {
-        setFailedMessage(
-          "We couldn't complete the Google sign-in. Your session may have expired — please try again.",
-        );
-      }
-    })();
-  }, [errorCode, refreshUser, router, searchParams]);
+    if (errorCode || loading || !user) return;
+    router.replace(resolvePostAuthPath(user.role, safeRedirect));
+  }, [errorCode, loading, safeRedirect, user, router]);
 
   if (!message) {
     return <FullPageLoader label="Completing Google sign-in…" />;
   }
+
+  const loginHref = safeRedirect
+    ? `/login?redirect=${encodeURIComponent(safeRedirect)}`
+    : "/login";
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-12">
@@ -77,7 +73,7 @@ export default function AuthCallbackView() {
         </h1>
         <p className="mt-2 text-sm leading-6 text-slate-500">{message}</p>
         <Link
-          href="/login"
+          href={loginHref}
           className="mt-6 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:outline-none"
         >
           <ArrowLeftIcon className="h-4 w-4" />

@@ -9,38 +9,33 @@ import FormField from "@/components/FormField";
 import FullPageLoader from "@/components/FullPageLoader";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import SubmitButton from "@/components/SubmitButton";
-import {
-  ArrowRightIcon,
-  LockIcon,
-  MailIcon,
-} from "@/components/icons";
+import { ArrowRightIcon, LockIcon, MailIcon } from "@/components/icons";
 import { useAuth } from "@/context/AuthContext";
-import { getApiErrorMessage } from "@/lib/api";
-import { resolvePostAuthPath } from "@/lib/auth";
+import { authClient } from "@/lib/auth-client";
+import { getAuthErrorMessage, normalizeUser, resolvePostAuthPath } from "@/lib/auth";
 
 export default function LoginView() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectParam = searchParams.get("redirect");
-  const { user, loading, login, googleLogin } = useAuth();
+  const { user, loading } = useAuth();
+  const { refetch } = authClient.useSession();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const busy = submitting || googleLoading;
   const destination = user ? resolvePostAuthPath(user.role, redirectParam) : null;
 
-  // Leave the auth page once a session exists (fresh login, Google login, or an existing session).
+  // Leave the auth page once a session exists (fresh login or an existing session).
   useEffect(() => {
     if (destination) router.replace(destination);
   }, [destination, router]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (submitting) return;
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !password) {
@@ -51,25 +46,24 @@ export default function LoginView() {
     setError(null);
     setSubmitting(true);
     try {
-      await login({ email: trimmedEmail, password });
+      const { data, error: authError } = await authClient.signIn.email({
+        email: trimmedEmail,
+        password,
+      });
+      if (authError) {
+        setError(getAuthErrorMessage(authError, "We couldn't sign you in. Please try again."));
+        return;
+      }
+
       setPassword("");
+      const signedInUser = normalizeUser(data?.user);
+      // Make sure the shared session atom is populated before navigating to a protected route.
+      await refetch();
+      router.replace(resolvePostAuthPath(signedInUser?.role, redirectParam));
     } catch (err) {
-      setError(getApiErrorMessage(err, "We couldn't sign you in. Please try again."));
+      setError(getAuthErrorMessage(err, "We couldn't sign you in. Please try again."));
     } finally {
       setSubmitting(false);
-    }
-  }
-
-  async function handleGoogleCredential(credential: string) {
-    if (busy) return;
-    setError(null);
-    setGoogleLoading(true);
-    try {
-      await googleLogin(credential);
-    } catch (err) {
-      setError(getApiErrorMessage(err, "Google sign-in failed. Please try again."));
-    } finally {
-      setGoogleLoading(false);
     }
   }
 
@@ -98,9 +92,8 @@ export default function LoginView() {
     >
       <div className="space-y-5">
         <GoogleAuthButton
+          redirectTo={redirectParam}
           text="continue_with"
-          onCredential={handleGoogleCredential}
-          loading={googleLoading}
           disabled={submitting}
         />
 
@@ -124,7 +117,7 @@ export default function LoginView() {
             icon={<MailIcon className="h-[18px] w-[18px]" />}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            disabled={busy}
+            disabled={submitting}
           />
           <FormField
             label="Password"
@@ -135,7 +128,7 @@ export default function LoginView() {
             icon={<LockIcon className="h-[18px] w-[18px]" />}
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            disabled={busy}
+            disabled={submitting}
           />
 
           <SubmitButton type="submit" loading={submitting} loadingLabel="Signing in…">

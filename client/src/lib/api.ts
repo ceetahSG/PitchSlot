@@ -1,19 +1,19 @@
 /**
- * Fetch wrapper for the PitchSlot API.
+ * Fetch wrapper for the PitchSlot REST API.
  *
- * - Base URL comes from `NEXT_PUBLIC_API_URL` (see `.env.example`).
- * - Every request is sent with `credentials: "include"`, so an httpOnly
- *   session cookie is the primary authentication mechanism.
- * - When the API returns a token (login / register / Google), it is stored and
- *   sent as `Authorization: Bearer <token>` on later requests as a fallback for
- *   environments where cross-site cookies are blocked.
+ * - The server origin comes from `NEXT_PUBLIC_API_URL` (shared with
+ *   `src/lib/auth-client.ts`); REST endpoints live under `/api`.
+ * - Every request is sent with `credentials: "include"`, so the Better Auth
+ *   httpOnly session cookie is the primary authentication mechanism.
+ * - When a session exists, a short-lived JWT is fetched via
+ *   `authClient.token()` (Better Auth JWT plugin) and sent as
+ *   `Authorization: Bearer <token>` as a fallback for environments where
+ *   cross-site cookies are blocked.
  */
+import { authClient, NEXT_PUBLIC_API_URL } from "@/lib/auth-client";
 
-export const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:5000/api"
-).replace(/\/+$/, "");
-
-const TOKEN_STORAGE_KEY = "pitchslot.access_token";
+/** Base URL of the REST API (`/api` prefix appended to the server origin). */
+export const API_URL = `${NEXT_PUBLIC_API_URL}/api`;
 
 /** Dispatched on `window` whenever an authenticated request comes back 401. */
 export const UNAUTHORIZED_EVENT = "pitchslot:unauthorized";
@@ -32,39 +32,25 @@ export class ApiError extends Error {
   }
 }
 
-/** Local storage for the optional Bearer token fallback. */
-export const tokenStore = {
-  get(): string | null {
-    if (typeof window === "undefined") return null;
-    try {
-      return window.localStorage.getItem(TOKEN_STORAGE_KEY);
-    } catch {
-      return null;
-    }
-  },
-
-  /** Stores a token, or removes the stored token when passed `null` / `undefined`. */
-  set(token: string | null | undefined): void {
-    if (typeof window === "undefined") return;
-    try {
-      if (token) window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-      else window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-    } catch {
-      // Storage can be unavailable (private mode, blocked cookies).
-      // Cookie-based authentication keeps working.
-    }
-  },
-
-  clear(): void {
-    tokenStore.set(null);
-  },
-};
-
 export interface ApiRequestOptions extends Omit<RequestInit, "body" | "credentials"> {
   /** Request payload. Plain objects/arrays are JSON-encoded; FormData, Blob, etc. are sent as-is. */
   body?: unknown;
-  /** Attach the stored Bearer token when present. Defaults to true. */
+  /** Attach a Bearer JWT from `authClient.token()` when a session exists. Defaults to true. */
   auth?: boolean;
+}
+
+/**
+ * Mints a short-lived JWT from Better Auth's `/api/auth/token` endpoint using
+ * the session cookie. Returns `null` when there is no session (or the JWT
+ * plugin is not enabled), in which case the cookie alone authenticates.
+ */
+async function getBearerToken(): Promise<string | null> {
+  try {
+    const { data } = await authClient.token();
+    return data?.token ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function isRawBody(value: unknown): value is BodyInit {
@@ -157,7 +143,7 @@ export async function apiFetch<T = unknown>(
   }
 
   if (auth && !headers.has("Authorization")) {
-    const token = tokenStore.get();
+    const token = await getBearerToken();
     if (token) headers.set("Authorization", `Bearer ${token}`);
   }
 
@@ -193,11 +179,8 @@ export async function apiFetch<T = unknown>(
   }
 
   if (!response.ok) {
-    if (response.status === 401 && auth) {
-      tokenStore.clear();
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
-      }
+    if (response.status === 401 && auth && typeof window !== "undefined") {
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     }
     throw new ApiError(extractErrorMessage(data, response.status), response.status, data);
   }

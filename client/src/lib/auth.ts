@@ -2,9 +2,6 @@
 
 export type UserRole = "player" | "owner" | "admin";
 
-/** Roles a visitor can pick on the sign-up form. Admins are provisioned by the backend. */
-export type AccountRole = Exclude<UserRole, "admin">;
-
 export interface User {
   id: string;
   email: string;
@@ -27,8 +24,6 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   admin: "Admin",
 };
 
-export const SIGNUP_ROLES: readonly AccountRole[] = ["player", "owner"];
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -47,7 +42,7 @@ export function normalizeRole(value: unknown): UserRole {
   return "player";
 }
 
-/** Converts a raw API user object into the `User` shape used across the app. */
+/** Converts a raw API / Better Auth user object into the `User` shape used across the app. */
 export function normalizeUser(raw: unknown): User | null {
   if (!isRecord(raw)) return null;
 
@@ -88,6 +83,7 @@ export function normalizeUser(raw: unknown): User | null {
     raw.avatarUrl ??
     raw.avatar_url ??
     raw.avatar ??
+    raw.image ??
     raw.picture ??
     raw.profilePicture ??
     raw.profile_picture;
@@ -112,61 +108,47 @@ export function normalizeUser(raw: unknown): User | null {
   };
 }
 
-export interface AuthResult {
-  user: User | null;
-  token: string | null;
-}
-
-const TOKEN_KEYS = ["token", "accessToken", "access_token", "jwt", "idToken", "id_token"] as const;
-const USER_KEYS = ["user", "profile", "account"] as const;
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  INVALID_EMAIL_OR_PASSWORD: "Incorrect email or password. Please try again.",
+  USER_ALREADY_EXISTS: "An account with this email already exists. Try signing in instead.",
+  USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL:
+    "An account with this email already exists. Try signing in instead.",
+  INVALID_EMAIL: "Enter a valid email address.",
+  PASSWORD_TOO_SHORT: "Your password must be at least 8 characters long.",
+  PASSWORD_TOO_LONG: "Your password is too long.",
+  EMAIL_NOT_VERIFIED: "Verify your email address before signing in.",
+  FAILED_TO_CREATE_USER: "We couldn't create your account. Please try again.",
+};
 
 /**
- * Extracts `{ user, token }` from a login / register / Google / me response.
- * Tolerates common envelope styles: `{ user, token }`, `{ data: { user, token } }`,
- * `{ access_token, data: { ...user } }`, or a bare user object.
+ * Turns a Better Auth client error (`{ code, message, status, statusText }`)
+ * into a user-friendly message, mapping common error codes to plain copy.
  */
-export function extractAuthResult(payload: unknown): AuthResult {
-  if (!isRecord(payload)) return { user: null, token: null };
+export function getAuthErrorMessage(
+  error: unknown,
+  fallback = "Something went wrong. Please try again.",
+): string {
+  if (!error) return fallback;
+  if (typeof error === "string") return error.trim() || fallback;
 
-  const nested = isRecord(payload.data)
-    ? payload.data
-    : isRecord(payload.result)
-      ? payload.result
-      : null;
-  const scopes = nested ? [nested, payload] : [payload];
-
-  let token: string | null = null;
-  for (const scope of scopes) {
-    for (const key of TOKEN_KEYS) {
-      const value = scope[key];
-      if (typeof value === "string" && value.trim()) {
-        token = value;
-        break;
-      }
+  if (isRecord(error) || error instanceof Error) {
+    const details = error as unknown as Record<string, unknown>;
+    if (typeof details.code === "string") {
+      const mapped = AUTH_ERROR_MESSAGES[details.code];
+      if (mapped) return mapped;
     }
-    if (token) break;
-  }
-
-  let userSource: unknown = null;
-  for (const scope of scopes) {
-    for (const key of USER_KEYS) {
-      if (isRecord(scope[key])) {
-        userSource = scope[key];
-        break;
-      }
+    if (typeof details.message === "string") {
+      const message = details.message.trim();
+      // Ignore raw HTML error pages returned by proxies.
+      if (message && !message.startsWith("<")) return message;
     }
-    if (userSource) break;
+    if (typeof details.statusText === "string") {
+      const statusText = details.statusText.trim();
+      if (statusText && statusText !== "Internal Server Error") return statusText;
+    }
   }
 
-  if (!userSource) {
-    // The payload (or its `data` envelope) may be the user object itself.
-    const candidate = scopes.find(
-      (scope) => typeof scope.email === "string" || "role" in scope || "userRole" in scope,
-    );
-    if (candidate) userSource = candidate;
-  }
-
-  return { user: normalizeUser(userSource), token };
+  return fallback;
 }
 
 const AUTH_PAGE_PATHS = ["/login", "/register", "/auth"];
@@ -204,6 +186,16 @@ export function resolvePostAuthPath(
   redirectParam?: string | null,
 ): string {
   return getSafeRedirect(redirectParam) ?? getDashboardPath(role);
+}
+
+/**
+ * Builds the client URL Better Auth redirects back to after Google OAuth.
+ * The optional internal `redirect` target is preserved for the callback view.
+ */
+export function buildOAuthCallbackUrl(origin: string, redirectParam?: string | null): string {
+  const base = `${origin.replace(/\/+$/, "")}/auth/callback`;
+  const safeRedirect = getSafeRedirect(redirectParam);
+  return safeRedirect ? `${base}?redirect=${encodeURIComponent(safeRedirect)}` : base;
 }
 
 /** Two-letter initials for avatars. */

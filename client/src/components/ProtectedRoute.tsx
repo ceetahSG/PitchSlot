@@ -5,11 +5,12 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import FullPageLoader from "@/components/FullPageLoader";
 import { ShieldIcon } from "@/components/icons";
-import { useAuth } from "@/context/AuthContext";
+import { authClient } from "@/lib/auth-client";
 import {
   ROLE_LABELS,
   getDashboardPath,
   normalizeRole,
+  normalizeUser,
   type User,
   type UserRole,
 } from "@/lib/auth";
@@ -21,8 +22,8 @@ interface ProtectedRouteProps {
 }
 
 /**
- * Guards a client subtree:
- * - while the session is being restored: shows a full-page loader
+ * Guards a client subtree using the Better Auth session:
+ * - while the session is loading: shows a full-page loader
  * - unauthenticated: redirects to `/login?redirect=<current path>`
  * - authenticated but wrong role: shows an access-denied screen
  */
@@ -35,14 +36,15 @@ export default function ProtectedRoute(props: ProtectedRouteProps) {
 }
 
 function ProtectedRouteContent({ children, allowedRoles }: ProtectedRouteProps) {
-  const { user, loading } = useAuth();
+  const { data: session, isPending } = authClient.useSession();
   const router = useRouter();
   const pathname = usePathname();
 
+  const user = session?.user ? normalizeUser(session.user) : null;
   const allowed = allowedRoles?.length
     ? allowedRoles.map((role) => normalizeRole(role))
     : null;
-  const unauthenticated = !loading && !user;
+  const unauthenticated = !isPending && !user;
 
   useEffect(() => {
     if (!unauthenticated) return;
@@ -51,7 +53,7 @@ function ProtectedRouteContent({ children, allowedRoles }: ProtectedRouteProps) 
     router.replace(`/login?redirect=${encodeURIComponent(currentPath)}`);
   }, [unauthenticated, pathname, router]);
 
-  if (loading) {
+  if (isPending) {
     return <FullPageLoader label="Checking your session…" />;
   }
 

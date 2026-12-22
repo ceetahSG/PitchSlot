@@ -9,37 +9,10 @@ import FormField from "@/components/FormField";
 import FullPageLoader from "@/components/FullPageLoader";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import SubmitButton from "@/components/SubmitButton";
-import {
-  ArrowRightIcon,
-  BuildingIcon,
-  LockIcon,
-  MailIcon,
-  UserIcon,
-} from "@/components/icons";
+import { ArrowRightIcon, LockIcon, MailIcon, UserIcon } from "@/components/icons";
 import { useAuth } from "@/context/AuthContext";
-import { getApiErrorMessage } from "@/lib/api";
-import { resolvePostAuthPath, type AccountRole } from "@/lib/auth";
-import { cn } from "@/lib/cn";
-
-const ROLE_OPTIONS: Array<{
-  value: AccountRole;
-  title: string;
-  description: string;
-  icon: typeof UserIcon;
-}> = [
-  {
-    value: "player",
-    title: "Player",
-    description: "Book pitches & track games",
-    icon: UserIcon,
-  },
-  {
-    value: "owner",
-    title: "Venue owner",
-    description: "List pitches & manage bookings",
-    icon: BuildingIcon,
-  },
-];
+import { authClient } from "@/lib/auth-client";
+import { getAuthErrorMessage, normalizeUser, resolvePostAuthPath } from "@/lib/auth";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -47,18 +20,15 @@ export default function RegisterView() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectParam = searchParams.get("redirect");
-  const initialRole: AccountRole = searchParams.get("role") === "owner" ? "owner" : "player";
-  const { user, loading, register, googleLogin } = useAuth();
+  const { user, loading } = useAuth();
+  const { refetch } = authClient.useSession();
 
-  const [role, setRole] = useState<AccountRole>(initialRole);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const busy = submitting || googleLoading;
   const destination = user ? resolvePostAuthPath(user.role, redirectParam) : null;
 
   useEffect(() => {
@@ -67,7 +37,7 @@ export default function RegisterView() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (submitting) return;
 
     const trimmedName = name.trim();
     const trimmedEmail = email.trim();
@@ -88,25 +58,27 @@ export default function RegisterView() {
     setError(null);
     setSubmitting(true);
     try {
-      await register({ name: trimmedName, email: trimmedEmail, password, role });
+      const { data, error: authError } = await authClient.signUp.email({
+        name: trimmedName,
+        email: trimmedEmail,
+        password,
+      });
+      if (authError) {
+        setError(
+          getAuthErrorMessage(authError, "We couldn't create your account. Please try again."),
+        );
+        return;
+      }
+
       setPassword("");
+      const createdUser = normalizeUser(data?.user);
+      // Make sure the shared session atom is populated before navigating to a protected route.
+      await refetch();
+      router.replace(resolvePostAuthPath(createdUser?.role, redirectParam));
     } catch (err) {
-      setError(getApiErrorMessage(err, "We couldn't create your account. Please try again."));
+      setError(getAuthErrorMessage(err, "We couldn't create your account. Please try again."));
     } finally {
       setSubmitting(false);
-    }
-  }
-
-  async function handleGoogleCredential(credential: string) {
-    if (busy) return;
-    setError(null);
-    setGoogleLoading(true);
-    try {
-      await googleLogin(credential);
-    } catch (err) {
-      setError(getApiErrorMessage(err, "Google sign-up failed. Please try again."));
-    } finally {
-      setGoogleLoading(false);
     }
   }
 
@@ -120,7 +92,7 @@ export default function RegisterView() {
   return (
     <AuthLayout
       title="Create your account"
-      subtitle="Join as a player to book pitches, or as a venue owner to start taking bookings."
+      subtitle="Join PitchSlot to book pitches, follow your bookings, and get on the pitch faster."
       footer={
         <>
           Already have an account?{" "}
@@ -135,9 +107,8 @@ export default function RegisterView() {
     >
       <div className="space-y-5">
         <GoogleAuthButton
+          redirectTo={redirectParam}
           text="signup_with"
-          onCredential={handleGoogleCredential}
-          loading={googleLoading}
           disabled={submitting}
         />
 
@@ -152,62 +123,6 @@ export default function RegisterView() {
         {error ? <ErrorAlert message={error} /> : null}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          <fieldset disabled={busy}>
-            <legend className="mb-1.5 block text-sm font-medium text-slate-700">
-              I&apos;m signing up as
-            </legend>
-            <div className="grid grid-cols-2 gap-3">
-              {ROLE_OPTIONS.map((option) => {
-                const active = role === option.value;
-                const Icon = option.icon;
-                return (
-                  <label
-                    key={option.value}
-                    className={cn(
-                      "relative flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-emerald-500 has-[:focus-visible]:ring-offset-2",
-                      active
-                        ? "border-emerald-500 bg-emerald-50/70 ring-4 ring-emerald-500/10"
-                        : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50",
-                      busy && "cursor-not-allowed opacity-60",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="role"
-                      value={option.value}
-                      checked={active}
-                      onChange={() => setRole(option.value)}
-                      className="sr-only"
-                    />
-                    <span
-                      className={cn(
-                        "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
-                        active
-                          ? "bg-emerald-600 text-white"
-                          : "bg-slate-100 text-slate-500",
-                      )}
-                    >
-                      <Icon className="h-4 w-4" />
-                    </span>
-                    <span className="min-w-0">
-                      <span
-                        className={cn(
-                          "block text-sm font-semibold",
-                          active ? "text-emerald-950" : "text-slate-800",
-                        )}
-                      >
-                        {option.title}
-                      </span>
-                      <span className="mt-0.5 block text-xs leading-4 text-slate-500">
-                        {option.description}
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          </fieldset>
-
           <FormField
             label="Full name"
             name="name"
@@ -216,7 +131,7 @@ export default function RegisterView() {
             icon={<UserIcon className="h-[18px] w-[18px]" />}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            disabled={busy}
+            disabled={submitting}
           />
           <FormField
             label="Email address"
@@ -227,7 +142,7 @@ export default function RegisterView() {
             icon={<MailIcon className="h-[18px] w-[18px]" />}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            disabled={busy}
+            disabled={submitting}
           />
           <FormField
             label="Password"
@@ -239,7 +154,7 @@ export default function RegisterView() {
             icon={<LockIcon className="h-[18px] w-[18px]" />}
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            disabled={busy}
+            disabled={submitting}
           />
 
           <SubmitButton type="submit" loading={submitting} loadingLabel="Creating account…">

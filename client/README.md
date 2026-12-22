@@ -4,7 +4,7 @@ Frontend for **PitchSlot**, a pitch discovery and booking platform. Built with N
 
 It includes:
 
-- Email/password and Google authentication with role-based redirects (`player`, `owner`, `admin`)
+- Email/password and Google authentication via [Better Auth](https://www.better-auth.com/) with role-based redirects (`player`, `owner`, `admin`)
 - Public pitch discovery (`/turfs`) with server-side search, filters, sort, and pagination
 - Pitch details (`/turfs/[id]`) with a date picker, availability slots, and Stripe Checkout handoff
 - Booking confirmation (`/payment/success`) backed by `POST /bookings/verify`
@@ -34,10 +34,11 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Environment variables
 
-| Variable                   | Required | Description                                                                                                                                                                                                                          |
-| -------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `NEXT_PUBLIC_API_URL`      | No       | Base URL of the API, including the `/api` prefix. Defaults to `http://localhost:5000/api` (the Express server's default port).                                                                                                  |
-| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | No   | Google OAuth Web Client ID. When set, the Google button uses Google Identity Services (One Tap / button) and posts the `credential` to `POST /auth/google`. When empty, the button redirects to `{API_URL}/auth/google?redirect_uri=…`. |
+| Variable              | Required | Description                                                                                                                                                        |
+| --------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `NEXT_PUBLIC_API_URL` | No       | Origin of the PitchSlot server (REST API under `/api`, Better Auth under `/api/auth`). Defaults to `http://localhost:5000` (the Express server's default port). A trailing `/api` is accepted and normalised to the server origin. |
+
+Google OAuth credentials (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) are configured on the server, not the client. Register `{BETTER_AUTH_URL}/api/auth/callback/google` (e.g. `http://localhost:5000/api/auth/callback/google`) as an authorised redirect URI in Google Cloud Console.
 
 ## Routes
 
@@ -47,38 +48,43 @@ Open [http://localhost:3000](http://localhost:3000).
 | `/turfs`                         | Pitch listing. URL query params: `search`, `location`, `minPrice`, `maxPrice`, `sort`, `page` (all filtering/sorting/pagination happen on the server). |
 | `/turfs/[id]`                    | Pitch details, date + slot picker, and Book & Pay. `date` and `slot` are mirrored in the URL so login redirects and refreshes restore the selection.   |
 | `/payment/success?session_id=…`  | Stripe Checkout return page; verifies the session and shows the confirmation.                                                                          |
-| `/login`, `/register`            | Auth pages. Accept `?redirect=<internal path>`; `/register` also accepts `?role=owner`.                                                                 |
-| `/auth/callback`                 | Landing page for the Google OAuth redirect fallback. Reads `?token=`/`?access_token=` or `?error=`.                                                    |
+| `/login`, `/register`            | Auth pages. Accept `?redirect=<internal path>`; successful auth forwards there or to the role dashboard.                                               |
+| `/auth/callback`                 | Google OAuth `callbackURL`. Waits for the Better Auth session, then forwards to `?redirect=` (if safe) or the role dashboard; renders `?error=<code>` failures. |
 | `/dashboard/player`              | Player dashboard (requires the `player` role)                                                                                                           |
 | `/dashboard/owner`               | Owner dashboard (requires the `owner` role)                                                                                                             |
 | `/dashboard/admin`               | Admin dashboard (requires the `admin` role)                                                                                                             |
 
 ## Authentication
 
-- **Transport:** `src/lib/api.ts` is a `fetch` wrapper that always sends `credentials: "include"` (httpOnly session cookie) and also attaches the stored Bearer token (`localStorage` key `pitchslot.access_token`) when the API returns one.
-- **State:** `src/context/AuthContext.tsx` exposes `user`, `loading`, `login`, `register`, `googleLogin`, `logout`, and `refreshUser`. It bootstraps the session with `GET /auth/me`, and clears the user if any authenticated request returns `401` (via the `pitchslot:unauthorized` window event).
-- **Route protection:** `src/components/ProtectedRoute.tsx` checks authentication and `allowedRoles`. Unauthenticated visitors are sent to `/login?redirect=<current path + query>`; signed-in users with the wrong role see an access-denied screen with a link to their own dashboard.
+Auth is powered by [Better Auth](https://www.better-auth.com/) on the server (with the JWT plugin). The server exposes Better Auth under `/api/auth` and accepts either its session cookie or a `Bearer` JWT on protected REST routes.
+
+- **Client:** `src/lib/auth-client.ts` creates the client with `createAuthClient({ baseURL: NEXT_PUBLIC_API_URL, plugins: [jwtClient()] })`. Better Auth appends its default `/api/auth` base path, so `NEXT_PUBLIC_API_URL` is the server origin.
+- **Transport:** `src/lib/api.ts` is a `fetch` wrapper that always sends `credentials: "include"` (httpOnly session cookie) and, when a session exists, attaches `Authorization: Bearer <jwt>` obtained from `authClient.token()`. A `401` on an authenticated request dispatches the `pitchslot:unauthorized` window event so client state can refresh.
+- **State:** `src/context/AuthContext.tsx` is a thin adapter over `authClient.useSession()` exposing `user`, `loading`, and `logout` (used by the header, dashboards, booking checkout, and payment page).
+- **Route protection:** `src/components/ProtectedRoute.tsx` reads `authClient.useSession()`, checks `allowedRoles`, and sends unauthenticated visitors to `/login?redirect=<current path + query>`. Signed-in users with the wrong role see an access-denied screen with a link to their own dashboard.
+- **Email/password:** `/login` calls `authClient.signIn.email({ email, password })`; `/register` calls `authClient.signUp.email({ name, email, password })`. On success the user is redirected to the safe `redirect` query param when present, otherwise to their role dashboard (`/dashboard/player`, `/dashboard/owner`, `/dashboard/admin`). New accounts receive the server default role (`player`); admins can promote accounts to `owner`/`admin`.
+- **Google:** `GoogleAuthButton` calls `authClient.signIn.social({ provider: "google", callbackURL, errorCallbackURL })`. `callbackURL` is `${origin}/auth/callback` with the destination preserved as `?redirect=`; the `/auth/callback` view waits for the session and forwards to the redirect target or role dashboard. OAuth failures are redirected there too with `?error=<code>`.
 - **Post-auth redirects:** `resolvePostAuthPath` sends users to a safe internal `redirect` param when present, otherwise to their role dashboard. `getSafeRedirect` rejects external URLs (`//evil.com`), control characters, backslashes, and auth pages to prevent open redirects.
-- **Google sign-in:**
-  - With `NEXT_PUBLIC_GOOGLE_CLIENT_ID`: Google Identity Services renders the official button; the ID token (`credential`) is posted to `POST /auth/google`.
-  - Without it: the button redirects to `{API_URL}/auth/google?redirect_uri={origin}/auth/callback`. The backend should redirect back to that URL (optionally with `?token=…&redirect=…` or `?error=…`).
 
 ## API contract
 
-All endpoints are relative to `NEXT_PUBLIC_API_URL`. Requests and responses are JSON. The client parsers in `src/lib/auth.ts` and `src/lib/turfs.ts` tolerate common envelope/field naming variations (documented below), so the backend can use either flat or `{ data: … }` responses. Because the client runs on a different origin than the API, the API must allow the client origin with credentials (CORS) when cookies are used.
+All REST endpoints below are relative to `{NEXT_PUBLIC_API_URL}/api`. Auth endpoints are served by Better Auth under `{NEXT_PUBLIC_API_URL}/api/auth`. Requests and responses are JSON. The client parsers in `src/lib/turfs.ts` (and `normalizeUser` in `src/lib/auth.ts`) tolerate common envelope/field naming variations, so the backend can use either flat or `{ data: … }` responses. Because the client runs on a different origin than the API, the API must allow the client origin with credentials (CORS) when cookies are used (the server's `CLIENT_URL` / `trustedOrigins`).
 
-### Auth
+### Auth (Better Auth)
 
-| Method | Endpoint         | Request body                          | Response                                                             |
-| ------ | ---------------- | ------------------------------------- | -------------------------------------------------------------------- |
-| `POST` | `/auth/login`    | `{ email, password }`                 | `{ user, token? }`                                                    |
-| `POST` | `/auth/register` | `{ name, email, password, role }`     | `{ user, token? }` (`role`: `"player"` or `"owner"`)                  |
-| `POST` | `/auth/google`   | `{ credential }`                      | `{ user, token? }`                                                    |
-| `POST` | `/auth/logout`   | —                                     | Any 2xx response                                                      |
-| `GET`  | `/auth/me`       | —                                     | `{ user }` (or a bare user object)                                    |
+| Method | Endpoint                             | Request body                                              | Response |
+| ------ | ------------------------------------ | --------------------------------------------------------- | -------- |
+| `POST` | `/api/auth/sign-up/email`            | `{ name, email, password }`                               | `{ token, user }` + session cookie |
+| `POST` | `/api/auth/sign-in/email`            | `{ email, password }`                                     | `{ redirect, token, user }` + session cookie |
+| `POST` | `/api/auth/sign-in/social`           | `{ provider: "google", callbackURL, errorCallbackURL? }`  | `{ url, redirect }` — browser goes to Google |
+| `GET`  | `/api/auth/callback/google`          | OAuth redirect from Google                                | Sets session cookie, redirects to `callbackURL` |
+| `GET`  | `/api/auth/get-session`              | —                                                         | `{ session, user }` or `null` |
+| `GET`  | `/api/auth/token`                    | — (session cookie)                                        | `{ token }` — short-lived JWT for Bearer auth |
+| `POST` | `/api/auth/sign-out`                 | —                                                         | `{ success: true }` |
 
-- A `user` looks like `{ id, email, name, role, avatarUrl? }`. Role spellings such as `venue_owner`, `owner`, `administrator`, `admin` are normalised to `player | owner | admin`.
-- Tokens may be returned as `token`, `accessToken`, `access_token`, `jwt`, or `idToken`; they are optional if cookies are used.
+- The Better Auth `user` looks like `{ id, name, email, role, isBlocked, image?, … }`. Role spellings such as `venue_owner`, `owner`, `administrator`, `admin` are normalised to `player | owner | admin`.
+- Protected REST routes (`/bookings/*`, owner/admin turf management) accept the Better Auth session cookie or `Authorization: Bearer <jwt>`.
+- Typical Better Auth error responses are `{ message, code }` (e.g. `INVALID_EMAIL_OR_PASSWORD`, `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`); `getAuthErrorMessage` maps common codes to friendly copy.
 
 ### Turfs
 
@@ -131,15 +137,16 @@ src/
 ├── app/
 │   ├── page.tsx                 # Landing page
 │   ├── login/, register/        # Auth pages (server wrapper + client view)
-│   ├── auth/callback/           # Google OAuth redirect fallback
+│   ├── auth/callback/           # Google OAuth callback (session -> redirect / role dashboard)
 │   ├── dashboard/{player,owner,admin}/
 │   ├── turfs/                   # Listing + [id] details
 │   └── payment/success/         # Stripe return / verification page
 ├── components/                  # Shared UI (header/footer, cards, form controls, icons, guards)
-├── context/AuthContext.tsx      # Auth provider + useAuth hook
+├── context/AuthContext.tsx      # useSession adapter + useAuth hook
 └── lib/
-    ├── api.ts                   # fetch wrapper, ApiError, token store
-    ├── auth.ts                  # user/role normalisation + redirect helpers
+    ├── auth-client.ts           # Better Auth client (baseURL + jwtClient plugin)
+    ├── api.ts                   # fetch wrapper, ApiError, Bearer JWT fallback
+    ├── auth.ts                  # user/role normalisation, error copy + redirect helpers
     ├── turfs.ts                 # turf/slot/booking parsers + query serialisation
     ├── format.ts                # price/date/time formatting
     └── cn.ts                    # className helper
