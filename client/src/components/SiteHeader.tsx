@@ -26,6 +26,10 @@ export default function SiteHeader() {
 
   const user = session?.user ?? null;
   const account = user ? normalizeUser(user) : null;
+  const showFindPitch =
+    !isPending && (!user || account?.role === "player");
+  const showListVenue =
+    !isPending && (!user || account?.role === "owner");
 
   useEffect(() => {
     if (!isOpen) return;
@@ -79,20 +83,26 @@ export default function SiteHeader() {
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <div className="flex items-center gap-8">
           <Logo />
-          <nav className="hidden items-center gap-6 md:flex" aria-label="Main">
-            <Link
-              href="/turfs"
-              className="text-sm font-medium text-slate-600 transition hover:text-slate-900"
-            >
-              Find a pitch
-            </Link>
-            <Link
-              href="/register?role=owner"
-              className="text-sm font-medium text-slate-600 transition hover:text-slate-900"
-            >
-              List your venue
-            </Link>
-          </nav>
+          {showFindPitch || showListVenue ? (
+            <nav className="hidden items-center gap-6 md:flex" aria-label="Main">
+              {showFindPitch ? (
+                <Link
+                  href="/turfs"
+                  className="text-sm font-medium text-slate-600 transition hover:text-slate-900"
+                >
+                  Find a pitch
+                </Link>
+              ) : null}
+              {showListVenue ? (
+                <Link
+                  href="/register?role=owner"
+                  className="text-sm font-medium text-slate-600 transition hover:text-slate-900"
+                >
+                  List your venue
+                </Link>
+              ) : null}
+            </nav>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
@@ -196,23 +206,29 @@ export default function SiteHeader() {
         </div>
       </div>
 
-      <nav
-        aria-label="Mobile"
-        className="flex items-center gap-5 border-t border-slate-100 px-4 py-2.5 sm:px-6 md:hidden"
-      >
-        <Link
-          href="/turfs"
-          className="text-sm font-medium text-slate-600 transition hover:text-slate-900"
+      {showFindPitch || showListVenue ? (
+        <nav
+          aria-label="Mobile"
+          className="flex items-center gap-5 border-t border-slate-100 px-4 py-2.5 sm:px-6 md:hidden"
         >
-          Find a pitch
-        </Link>
-        <Link
-          href="/register?role=owner"
-          className="text-sm font-medium text-slate-600 transition hover:text-slate-900"
-        >
-          List your venue
-        </Link>
-      </nav>
+          {showFindPitch ? (
+            <Link
+              href="/turfs"
+              className="text-sm font-medium text-slate-600 transition hover:text-slate-900"
+            >
+              Find a pitch
+            </Link>
+          ) : null}
+          {showListVenue ? (
+            <Link
+              href="/register?role=owner"
+              className="text-sm font-medium text-slate-600 transition hover:text-slate-900"
+            >
+              List your venue
+            </Link>
+          ) : null}
+        </nav>
+      ) : null}
     </header>
   );
 }
