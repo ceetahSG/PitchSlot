@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Logo } from "@/components/Logo";
+import RoleBasedAction from "@/components/RoleBasedAction";
 import { authClient } from "@/lib/auth-client";
 
 export default function SiteFooter() {
@@ -18,15 +19,19 @@ export default function SiteFooter() {
           </p>
         </div>
         <nav className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm" aria-label="Footer">
-          <Link href="/turfs" className="text-slate-600 transition hover:text-slate-900">
-            Find a pitch
-          </Link>
-          <Link
-            href="/register?role=owner"
-            className="text-slate-600 transition hover:text-slate-900"
-          >
-            List your venue
-          </Link>
+          <RoleBasedAction role="player">
+            <Link href="/turfs" className="text-slate-600 transition hover:text-slate-900">
+              Find a pitch
+            </Link>
+          </RoleBasedAction>
+          <RoleBasedAction role="owner">
+            <Link
+              href="/register?role=owner"
+              className="text-slate-600 transition hover:text-slate-900"
+            >
+              List your venue
+            </Link>
+          </RoleBasedAction>
           {!isPending && !session?.user ? (
             <Link href="/login" className="text-slate-600 transition hover:text-slate-900">
               Sign in
