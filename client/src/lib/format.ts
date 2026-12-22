@@ -137,6 +137,22 @@ export function formatTimeRange(
   return startLabel ?? endLabel ?? "—";
 }
 
+/** e.g. "Dec 22, 2026, 3:45 PM" */
+export function formatDateTime(value: string | Date | null | undefined): string {
+  if (!value) return "—";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return typeof value === "string" && value.trim() ? value.trim() : "—";
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
 /** Turns "confirmed" / "PAYMENT_SUCCEEDED" into "Payment succeeded" style labels. */
 export function humanizeStatus(value: string | null | undefined): string {
   if (!value) return "—";
