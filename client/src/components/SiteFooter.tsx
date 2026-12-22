@@ -1,0 +1,37 @@
+import Link from "next/link";
+import { Logo } from "@/components/Logo";
+
+export default function SiteFooter() {
+  return (
+    <footer className="border-t border-slate-200 bg-white">
+      <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-center md:justify-between lg:px-8">
+        <div className="max-w-sm">
+          <Logo />
+          <p className="mt-3 text-sm leading-6 text-slate-500">
+            Find your pitch. Lock your slot. PitchSlot makes booking a game as easy as
+            sending a text.
+          </p>
+        </div>
+        <nav className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm" aria-label="Footer">
+          <Link href="/turfs" className="text-slate-600 transition hover:text-slate-900">
+            Find a pitch
+          </Link>
+          <Link
+            href="/register?role=owner"
+            className="text-slate-600 transition hover:text-slate-900"
+          >
+            List your venue
+          </Link>
+          <Link href="/login" className="text-slate-600 transition hover:text-slate-900">
+            Sign in
+          </Link>
+        </nav>
+      </div>
+      <div className="border-t border-slate-100">
+        <div className="mx-auto max-w-7xl px-4 py-5 text-xs text-slate-400 sm:px-6 lg:px-8">
+          © PitchSlot. All rights reserved.
+        </div>
+      </div>
+    </footer>
+  );
+}
