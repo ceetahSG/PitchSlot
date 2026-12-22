@@ -1,5 +1,5 @@
-const { z } = require('zod');
-const Turf = require('../models/Turf');
+import { z } from 'zod';
+import Turf from '../models/Turf.js';
 
 const OBJECT_ID_PATTERN = /^[0-9a-fA-F]{24}$/;
 const DEFAULT_PAGE = 1;
@@ -218,7 +218,7 @@ const deleteTurf = async (req, res) => {
   return res.status(200).json({ message: 'Turf deleted' });
 };
 
-module.exports = {
+export {
   listTurfs,
   getTurf,
   createTurf,

@@ -1,16 +1,16 @@
-const express = require('express');
-const {
+import express from 'express';
+import {
   listUsers,
   updateUserRole,
   toggleUserBlock,
   getStats,
   getPayments,
-} = require('../controllers/adminController');
-const { verifyJWT, verifyRole } = require('../middleware/auth');
+} from '../controllers/adminController.js';
+import { verifyAuth, verifyRole } from '../middleware/auth.js';
 
 const router = express.Router();
 
-router.use(verifyJWT, verifyRole('admin'));
+router.use(verifyAuth, verifyRole('admin'));
 
 router.get('/users', listUsers);
 router.patch('/users/:id/role', updateUserRole);
@@ -18,4 +18,4 @@ router.patch('/users/:id/block', toggleUserBlock);
 router.get('/stats', getStats);
 router.get('/payments', getPayments);
 
-module.exports = router;
+export default router;

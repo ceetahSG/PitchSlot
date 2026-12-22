@@ -1,59 +1,61 @@
-const User = require('../models/User');
-const { verifyToken } = require('../utils/jwt');
+import { fromNodeHeaders } from 'better-auth/node';
+import { auth } from '../lib/auth.js';
+import User from '../models/User.js';
 
-const extractToken = (req) => {
-  const authHeader = req.headers.authorization;
-  if (typeof authHeader === 'string') {
-    const match = authHeader.match(/^Bearer\s+(.+)$/i);
-    if (match && match[1].trim()) {
-      return match[1].trim();
+const getBearerToken = (req) => {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string') return null;
+
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match?.[1]?.trim() || null;
+};
+
+/**
+ * Validates the Better Auth session (or a JWT issued by the Better Auth JWT
+ * plugin) and blocks users flagged with isBlocked.
+ */
+export const verifyAuth = async (req, res, next) => {
+  const session = await auth.api.getSession({
+    headers: fromNodeHeaders(req.headers),
+  });
+
+  if (session?.user) {
+    if (session.user.isBlocked) {
+      return res.status(403).json({ message: 'Account is blocked' });
+    }
+
+    req.user = session.user;
+    req.session = session.session;
+    return next();
+  }
+
+  const token = getBearerToken(req);
+  if (token) {
+    try {
+      const { payload } = await auth.api.verifyJWT({ body: { token } });
+      const userId = payload?.id || payload?.sub;
+      const user = userId ? await User.findById(userId).lean() : null;
+
+      if (user) {
+        if (user.isBlocked) {
+          return res.status(403).json({ message: 'Account is blocked' });
+        }
+
+        req.user = { ...user, id: String(user._id) };
+        return next();
+      }
+    } catch (err) {
+      // Invalid JWT falls through to the 401 response.
     }
   }
 
-  return req.cookies?.token || null;
+  return res.status(401).json({ message: 'Authentication required' });
 };
 
-const verifyJWT = async (req, res, next) => {
-  const token = extractToken(req);
-  if (!token) {
-    return res.status(401).json({ message: 'Authentication required' });
-  }
-
-  let decoded;
-  try {
-    decoded = verifyToken(token);
-  } catch (err) {
-    return res.status(401).json({ message: 'Invalid or expired token' });
-  }
-
-  const userId = decoded.sub || decoded.id;
-  if (!userId) {
-    return res.status(401).json({ message: 'Invalid or expired token' });
-  }
-
-  let user;
-  try {
-    user = await User.findById(userId);
-  } catch (err) {
-    if (err.name === 'CastError') {
-      return res.status(401).json({ message: 'Invalid or expired token' });
-    }
-    return next(err);
-  }
-
-  if (!user) {
-    return res.status(401).json({ message: 'Invalid or expired token' });
-  }
-
-  if (user.isBlocked) {
-    return res.status(403).json({ message: 'Account is blocked' });
-  }
-
-  req.user = user;
-  return next();
-};
-
-const verifyRole = (...roles) => {
+/**
+ * Requires the authenticated user to have one of the allowed roles.
+ */
+export const verifyRole = (...roles) => {
   const allowedRoles = roles.flat();
 
   return (req, res, next) => {
@@ -68,5 +70,3 @@ const verifyRole = (...roles) => {
     return next();
   };
 };
-
-module.exports = { verifyJWT, verifyRole };

@@ -1,7 +1,7 @@
-const { z } = require('zod');
-const Booking = require('../models/Booking');
-const Turf = require('../models/Turf');
-const getStripe = require('../config/stripe');
+import { z } from 'zod';
+import Booking from '../models/Booking.js';
+import Turf from '../models/Turf.js';
+import getStripe from '../config/stripe.js';
 
 const OBJECT_ID_PATTERN = /^[0-9a-fA-F]{24}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -109,7 +109,7 @@ const checkout = async (req, res) => {
   try {
     booking = await Booking.create({
       turfId: turf._id,
-      playerId: req.user._id,
+      playerId: req.user.id,
       date,
       startTime,
       endTime,
@@ -159,7 +159,7 @@ const checkout = async (req, res) => {
       metadata: {
         bookingId: String(booking._id),
         turfId: String(turf._id),
-        playerId: String(req.user._id),
+        playerId: String(req.user.id),
       },
       success_url: `${clientUrl}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${clientUrl}/turfs/${turf._id}?date=${dateString}`,
@@ -198,7 +198,7 @@ const verifyPayment = async (req, res) => {
     return res.status(404).json({ message: 'Booking not found' });
   }
 
-  const isOwner = String(booking.playerId) === String(req.user._id);
+  const isOwner = String(booking.playerId) === String(req.user.id);
   if (!isOwner && req.user.role !== 'admin') {
     return res.status(403).json({ message: 'Forbidden' });
   }
@@ -253,7 +253,7 @@ const verifyPayment = async (req, res) => {
 };
 
 const getMyBookings = async (req, res) => {
-  const bookings = await Booking.find({ playerId: req.user._id })
+  const bookings = await Booking.find({ playerId: req.user.id })
     .populate('turfId')
     .sort({ createdAt: -1, _id: -1 })
     .lean();
@@ -262,7 +262,7 @@ const getMyBookings = async (req, res) => {
 };
 
 const getOwnerBookings = async (req, res) => {
-  const turfIds = await Turf.distinct('_id', { ownerId: req.user._id });
+  const turfIds = await Turf.distinct('_id', { ownerId: req.user.id });
 
   const bookings = await Booking.find({ turfId: { $in: turfIds } })
     .populate('turfId')
@@ -290,7 +290,7 @@ const updateBookingStatus = async (req, res) => {
     return res.status(404).json({ message: 'Booking not found' });
   }
 
-  const userId = String(req.user._id);
+  const userId = String(req.user.id);
 
   if (req.user.role === 'player') {
     if (status !== 'cancelled') {
@@ -328,7 +328,7 @@ const deleteBooking = async (req, res) => {
     return res.status(404).json({ message: 'Booking not found' });
   }
 
-  const userId = String(req.user._id);
+  const userId = String(req.user.id);
 
   if (req.user.role === 'player') {
     if (String(booking.playerId) !== userId || booking.status !== 'pending') {
@@ -347,7 +347,7 @@ const deleteBooking = async (req, res) => {
   return res.status(200).json({ message: 'Booking deleted' });
 };
 
-module.exports = {
+export {
   checkout,
   verifyPayment,
   getMyBookings,

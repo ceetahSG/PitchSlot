@@ -1,4 +1,4 @@
-const Stripe = require('stripe');
+import Stripe from 'stripe';
 
 const getStripe = () => {
   const key = process.env.STRIPE_SECRET_KEY;
@@ -11,4 +11,4 @@ const getStripe = () => {
   return new Stripe(key);
 };
 
-module.exports = getStripe;
+export default getStripe;

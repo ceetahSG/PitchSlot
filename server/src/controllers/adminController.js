@@ -1,6 +1,6 @@
-const User = require('../models/User');
-const Turf = require('../models/Turf');
-const Booking = require('../models/Booking');
+import User from '../models/User.js';
+import Turf from '../models/Turf.js';
+import Booking from '../models/Booking.js';
 
 const USER_ROLES = ['player', 'owner', 'admin'];
 const OBJECT_ID_PATTERN = /^[0-9a-fA-F]{24}$/;
@@ -34,7 +34,6 @@ const listUsers = async (req, res) => {
 
   const [users, total] = await Promise.all([
     User.find()
-      .select('-passwordHash')
       .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
@@ -68,7 +67,7 @@ const updateUserRole = async (req, res) => {
     id,
     { role },
     { returnDocument: 'after', runValidators: true }
-  ).select('-passwordHash');
+  );
 
   if (!user) {
     return res.status(404).json({ message: 'User not found' });
@@ -84,7 +83,7 @@ const toggleUserBlock = async (req, res) => {
     return res.status(400).json({ message: 'Invalid user id' });
   }
 
-  const user = await User.findById(id).select('-passwordHash');
+  const user = await User.findById(id);
   if (!user) {
     return res.status(404).json({ message: 'User not found' });
   }
@@ -119,7 +118,7 @@ const getStats = async (req, res) => {
 
 const getPayments = async (req, res) => {
   const payments = await Booking.find({ paymentStatus: 'paid' })
-    .populate('playerId', '-passwordHash')
+    .populate('playerId', 'name email role')
     .populate('turfId')
     .sort({ createdAt: -1, _id: -1 })
     .lean();
@@ -127,7 +126,7 @@ const getPayments = async (req, res) => {
   return res.status(200).json({ payments });
 };
 
-module.exports = {
+export {
   listUsers,
   updateUserRole,
   toggleUserBlock,

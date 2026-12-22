@@ -1,21 +1,21 @@
-const express = require('express');
-const {
+import express from 'express';
+import {
   checkout,
   verifyPayment,
   getMyBookings,
   getOwnerBookings,
   updateBookingStatus,
   deleteBooking,
-} = require('../controllers/bookingController');
-const { verifyJWT, verifyRole } = require('../middleware/auth');
+} from '../controllers/bookingController.js';
+import { verifyAuth, verifyRole } from '../middleware/auth.js';
 
 const router = express.Router();
 
-router.post('/checkout', verifyJWT, verifyRole('player'), checkout);
-router.post('/verify', verifyJWT, verifyPayment);
-router.get('/my', verifyJWT, getMyBookings);
-router.get('/owner', verifyJWT, verifyRole('owner'), getOwnerBookings);
-router.patch('/:id/status', verifyJWT, updateBookingStatus);
-router.delete('/:id', verifyJWT, deleteBooking);
+router.post('/checkout', verifyAuth, verifyRole('player'), checkout);
+router.post('/verify', verifyAuth, verifyPayment);
+router.get('/my', verifyAuth, getMyBookings);
+router.get('/owner', verifyAuth, verifyRole('owner'), getOwnerBookings);
+router.patch('/:id/status', verifyAuth, updateBookingStatus);
+router.delete('/:id', verifyAuth, deleteBooking);
 
-module.exports = router;
+export default router;

@@ -1,12 +1,6 @@
-const path = require('node:path');
-
-require('dotenv').config({
-  path: path.resolve(__dirname, '../.env'),
-  quiet: true,
-});
-
-const app = require('./app');
-const connectDB = require('./config/db');
+import './config/env.js';
+import app from './app.js';
+import { connectDB } from './config/db.js';
 
 const PORT = Number(process.env.PORT) || 5000;
 

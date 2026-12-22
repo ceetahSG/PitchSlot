@@ -1,20 +1,21 @@
-const express = require('express');
-const cookieParser = require('cookie-parser');
-const authRoutes = require('./routes/authRoutes');
-const adminRoutes = require('./routes/adminRoutes');
-const turfRoutes = require('./routes/turfRoutes');
-const bookingRoutes = require('./routes/bookingRoutes');
+import express from 'express';
+import cors from 'cors';
+import { toNodeHandler } from 'better-auth/node';
+import { auth, CLIENT_URL } from './lib/auth.js';
+import adminRoutes from './routes/adminRoutes.js';
+import turfRoutes from './routes/turfRoutes.js';
+import bookingRoutes from './routes/bookingRoutes.js';
 
 const app = express();
 
+app.use(cors({ origin: CLIENT_URL, credentials: true }));
+app.all('/api/auth/*splat', toNodeHandler(auth));
 app.use(express.json());
-app.use(cookieParser());
 
 app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok' });
 });
 
-app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/turfs', turfRoutes);
 app.use('/api/bookings', bookingRoutes);
@@ -43,4 +44,4 @@ app.use((err, req, res, next) => {
   return res.status(status).json({ message });
 });
 
-module.exports = app;
+export default app;

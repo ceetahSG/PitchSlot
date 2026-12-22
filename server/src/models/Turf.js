@@ -1,4 +1,4 @@
-const mongoose = require('mongoose');
+import mongoose from 'mongoose';
 
 const turfSchema = new mongoose.Schema(
   {
@@ -45,4 +45,4 @@ const turfSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-module.exports = mongoose.model('Turf', turfSchema);
+export default mongoose.model('Turf', turfSchema);

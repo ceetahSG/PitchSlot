@@ -1,4 +1,4 @@
-const mongoose = require('mongoose');
+import mongoose from 'mongoose';
 
 const userSchema = new mongoose.Schema(
   {
@@ -10,20 +10,15 @@ const userSchema = new mongoose.Schema(
     email: {
       type: String,
       required: true,
-      unique: true,
       lowercase: true,
       trim: true,
     },
-    passwordHash: {
-      type: String,
-      select: false,
+    emailVerified: {
+      type: Boolean,
+      default: false,
     },
-    googleId: {
+    image: {
       type: String,
-      unique: true,
-      sparse: true,
-      trim: true,
-      set: (value) => (value === '' ? undefined : value),
     },
     role: {
       type: String,
@@ -38,4 +33,4 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-module.exports = mongoose.model('User', userSchema);
+export default mongoose.model('User', userSchema);
