@@ -93,8 +93,8 @@ Useful client checks: `npm run lint`, `npm run typecheck`, `npm run build`.
 
 ### Live Links
 
-- **Client:** [Live client placeholder](https://YOUR-CLIENT-DOMAIN)
-- **Server:** [Live server placeholder](https://YOUR-SERVER-DOMAIN) (API under `/api`, Better Auth under `/api/auth`)
+- **Client:** [Live client](https://client-xi-three-20.vercel.app)
+- **Server:** [Live server](https://server-seven-blond-35.vercel.app/) (API under `/api`, Better Auth under `/api/auth`)
 
 ### Test Login Placeholders
 
