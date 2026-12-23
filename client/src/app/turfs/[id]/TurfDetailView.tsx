@@ -35,11 +35,14 @@ import {
   todayDateInputValue,
 } from "@/lib/format";
 import {
+  applyBookedSlots,
   extractCheckoutUrl,
   filterPastSlots,
   generateHourlySlots,
-  normalizeClockTime,
+  isSlotBooked,
+  parseBookedSlots,
   parseTurfDetail,
+  type BookedSlot,
   type TimeSlot,
   type Turf,
 } from "@/lib/turfs";
@@ -53,6 +56,7 @@ interface DateOption {
 }
 
 const UPCOMING_DAYS = 14;
+const EMPTY_BOOKED_SLOTS: BookedSlot[] = [];
 
 function buildDateOptions(): DateOption[] {
   const today = parseDateInput(todayDateInputValue()) ?? new Date();
@@ -94,40 +98,9 @@ type TurfLoadState =
   | { key: string; status: "not-found" }
   | { key: string; status: "error"; message: string };
 
-type SlotsLoadState =
+type AvailabilityLoadState =
   | { key: string; status: "success"; bookedSlots: BookedSlot[] }
   | { key: string; status: "error"; message: string };
-
-interface BookedSlot {
-  startTime: string;
-  endTime: string;
-}
-
-function isAvailabilityRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parseBookedSlots(payload: unknown): BookedSlot[] {
-  if (!isAvailabilityRecord(payload) || !Array.isArray(payload.bookedSlots)) {
-    throw new ApiError("The server returned invalid availability data.", 502);
-  }
-
-  return payload.bookedSlots.map((value) => {
-    if (!isAvailabilityRecord(value)) {
-      throw new ApiError("The server returned invalid availability data.", 502);
-    }
-
-    const startTime =
-      typeof value.startTime === "string" ? normalizeClockTime(value.startTime) : null;
-    const endTime =
-      typeof value.endTime === "string" ? normalizeClockTime(value.endTime) : null;
-    if (!startTime || !endTime || endTime <= startTime) {
-      throw new ApiError("The server returned invalid availability data.", 502);
-    }
-
-    return { startTime, endTime };
-  });
-}
 
 export default function TurfDetailView() {
   const params = useParams<{ id: string | string[] }>();
@@ -195,13 +168,16 @@ export default function TurfDetailView() {
     return () => controller.abort();
   }, [turfKey, turfId]);
 
-  // --- Availability for the selected date ---------------------------------
-  const [slotsAttempt, setSlotsAttempt] = useState(0);
-  const slotsKey = `${turfId}|${selectedDate}#${slotsAttempt}`;
-  const [slotsState, setSlotsState] = useState<SlotsLoadState | null>(null);
-  const slotsCurrent = slotsState?.key === slotsKey ? slotsState : null;
-  const slotsLoading = slotsCurrent === null;
-  const slotsError = slotsCurrent?.status === "error" ? slotsCurrent.message : null;
+  // --- Live availability for the selected date -----------------------------
+  const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
+  const availabilityKey = `${turfId}|${selectedDate}#${availabilityAttempt}`;
+  const [availabilityState, setAvailabilityState] =
+    useState<AvailabilityLoadState | null>(null);
+  const availabilityCurrent =
+    availabilityState?.key === availabilityKey ? availabilityState : null;
+  const slotsLoading = availabilityCurrent === null;
+  const slotsError =
+    availabilityCurrent?.status === "error" ? availabilityCurrent.message : null;
 
   const loadedTurf = turfCurrent?.status === "success" ? turfCurrent.turf : null;
   const candidateSlots = useMemo(
@@ -213,17 +189,14 @@ export default function TurfDetailView() {
     [loadedTurf?.openTime, loadedTurf?.closeTime, selectedDate],
   );
   const bookedSlots = useMemo(
-    () => (slotsCurrent?.status === "success" ? slotsCurrent.bookedSlots : []),
-    [slotsCurrent],
+    () =>
+      availabilityCurrent?.status === "success"
+        ? availabilityCurrent.bookedSlots
+        : EMPTY_BOOKED_SLOTS,
+    [availabilityCurrent],
   );
   const slots = useMemo(
-    () =>
-      candidateSlots.map((slot) => ({
-        ...slot,
-        available: !bookedSlots.some(
-          (booked) => slot.startTime < booked.endTime && slot.endTime > booked.startTime,
-        ),
-      })),
+    () => applyBookedSlots(candidateSlots, bookedSlots),
     [bookedSlots, candidateSlots],
   );
 
@@ -242,24 +215,22 @@ export default function TurfDetailView() {
         const activeSlotId = selectedSlotIdRef.current;
         if (activeSlotId) {
           const activeSlot = candidateSlots.find((slot) => slot.id === activeSlotId);
-          const isBooked =
-            !activeSlot ||
-            nextBookedSlots.some(
-              (booked) =>
-                activeSlot.startTime < booked.endTime && activeSlot.endTime > booked.startTime,
-            );
-          if (isBooked) {
+          if (!activeSlot || isSlotBooked(activeSlot, nextBookedSlots)) {
             selectedSlotIdRef.current = null;
             setSelectedSlotId(null);
             syncBookingUrl(selectedDate, null);
           }
         }
-        setSlotsState({ key: slotsKey, status: "success", bookedSlots: nextBookedSlots });
+        setAvailabilityState({
+          key: availabilityKey,
+          status: "success",
+          bookedSlots: nextBookedSlots,
+        });
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted || isAbortError(error)) return;
-        setSlotsState({
-          key: slotsKey,
+        setAvailabilityState({
+          key: availabilityKey,
           status: "error",
           message: getApiErrorMessage(
             error,
@@ -269,7 +240,7 @@ export default function TurfDetailView() {
       });
 
     return () => controller.abort();
-  }, [candidateSlots, slotsKey, turfId, selectedDate]);
+  }, [availabilityKey, candidateSlots, selectedDate, turfId]);
 
   // If the browser restores this page from its back/forward cache after the Stripe
   // redirect, make sure the button isn't stuck in its loading state.
@@ -311,7 +282,7 @@ export default function TurfDetailView() {
   async function handleCheckout() {
     const turf = turfCurrent?.status === "success" ? turfCurrent.turf : null;
     const selectedSlot = slots.find((slot) => slot.id === selectedSlotId && slot.available);
-    if (slotsCurrent?.status !== "success" || !turf || !selectedSlot || checkingOut) return;
+    if (availabilityCurrent?.status !== "success" || !turf || !selectedSlot || checkingOut) return;
 
     if (authLoading) return;
     if (!user) {
@@ -349,8 +320,8 @@ export default function TurfDetailView() {
         return;
       }
       if (error instanceof ApiError && error.status === 409) {
-        // Someone else took the slot while this page was open; refresh the slot list.
-        setSlotsAttempt((value) => value + 1);
+        // Someone else took the slot while this page was open; refresh availability.
+        setAvailabilityAttempt((value) => value + 1);
       }
       setCheckoutError(
         getApiErrorMessage(error, "We couldn't start checkout. Please try again."),
@@ -413,7 +384,7 @@ export default function TurfDetailView() {
     const currency = turf.currency;
     const activeImage = turf.images[activeImageIndex] ?? turf.images[0] ?? null;
     const selectedSlot =
-      slotsCurrent?.status === "success"
+      availabilityCurrent?.status === "success"
         ? (slots.find((slot) => slot.id === selectedSlotId && slot.available) ?? null)
         : null;
     const openSlots = slots.filter((slot) => slot.available).length;
@@ -662,7 +633,7 @@ export default function TurfDetailView() {
                     </span>
                     <button
                       type="button"
-                      onClick={() => setSlotsAttempt((value) => value + 1)}
+                      onClick={() => setAvailabilityAttempt((value) => value + 1)}
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-2 focus-visible:outline-none"
                     >
                       <RefreshIcon className="h-3.5 w-3.5" />
@@ -687,7 +658,7 @@ export default function TurfDetailView() {
                         Available
                       </span>
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
+                        <span className="h-2.5 w-2.5 rounded-full bg-rose-400" />
                         Booked
                       </span>
                       <span className="ml-auto font-medium text-slate-600">
@@ -714,28 +685,27 @@ export default function TurfDetailView() {
                                 ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
                                 : slot.available
                                   ? "border-slate-200 bg-white text-slate-700 hover:border-emerald-400 hover:bg-emerald-50/60"
-                                  : "cursor-not-allowed border-slate-100 bg-slate-50 text-slate-400",
+                                  : "cursor-not-allowed border-rose-100 bg-slate-50 text-slate-400",
                             )}
                           >
                             <span className="text-[13px] font-semibold tabular-nums">
                               {formatTimeRange(slot.startTime, slot.endTime)}
                             </span>
-                            <span
-                              className={cn(
-                                "mt-0.5 text-[11px] font-medium",
-                                active
-                                  ? "text-emerald-100"
-                                  : slot.available
-                                    ? "text-emerald-700"
-                                    : "text-slate-400",
-                              )}
-                            >
-                              {!slot.available
-                                ? "Booked"
-                                : slot.price !== null
+                            {active ? (
+                              <span className="mt-0.5 text-[11px] font-medium text-emerald-100">
+                                Selected
+                              </span>
+                            ) : slot.available ? (
+                              <span className="mt-0.5 text-[11px] font-medium text-emerald-700">
+                                {slot.price !== null
                                   ? formatPrice(slot.price, currency)
                                   : "Available"}
-                            </span>
+                              </span>
+                            ) : (
+                              <span className="mt-1 inline-flex items-center rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-rose-600 uppercase ring-1 ring-rose-100 ring-inset">
+                                Booked
+                              </span>
+                            )}
                           </button>
                         );
                       })}

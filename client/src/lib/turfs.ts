@@ -542,6 +542,79 @@ export function parseAvailability(payload: unknown): TimeSlot[] {
     .map((entry) => entry.slot);
 }
 
+export interface BookedSlot {
+  startTime: string;
+  endTime: string;
+}
+
+function extractBookedSlotArray(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) return payload;
+  if (!isRecord(payload)) return [];
+  const data = isRecord(payload.data) ? payload.data : null;
+  const scopes = [payload, data].filter((scope): scope is Record<string, unknown> => scope !== null);
+  for (const scope of scopes) {
+    for (const key of ["bookedSlots", "booked_slots", "booked", "unavailableSlots", "unavailable_slots"]) {
+      if (Array.isArray(scope[key])) return scope[key] as unknown[];
+    }
+  }
+  return [];
+}
+
+/**
+ * Normalises `GET /turfs/:id/availability?date=YYYY-MM-DD` responses
+ * (`{ bookedSlots: [{ startTime, endTime }] }`) into clock-time ranges.
+ */
+export function parseBookedSlots(payload: unknown): BookedSlot[] {
+  const booked: BookedSlot[] = [];
+  for (const item of extractBookedSlotArray(payload)) {
+    if (!isRecord(item)) continue;
+    const startTime = normalizeClockTime(
+      firstString(item.startTime, item.start_time, item.start, item.from) ?? "",
+    );
+    const endTime = normalizeClockTime(
+      firstString(item.endTime, item.end_time, item.end, item.to) ?? "",
+    );
+    if (!startTime || !endTime || endTime <= startTime) continue;
+    booked.push({ startTime, endTime });
+  }
+  return booked;
+}
+
+/** Returns true when two `HH:mm` ranges overlap (touching endpoints do not overlap). */
+export function timeRangesOverlap(
+  startA: string,
+  endA: string,
+  startB: string,
+  endB: string,
+): boolean {
+  const aStart = parseClockMinutes(startA);
+  const aEnd = parseClockMinutes(endA);
+  const bStart = parseClockMinutes(startB);
+  const bEnd = parseClockMinutes(endB);
+  if (aStart === null || aEnd === null || bStart === null || bEnd === null) {
+    return startA === startB && endA === endB;
+  }
+  return aStart < bEnd && aEnd > bStart;
+}
+
+export function isSlotBooked(
+  slot: Pick<TimeSlot, "startTime" | "endTime">,
+  bookedSlots: BookedSlot[],
+): boolean {
+  return bookedSlots.some((booked) =>
+    timeRangesOverlap(slot.startTime, slot.endTime, booked.startTime, booked.endTime),
+  );
+}
+
+/** Marks each slot unavailable when any active booking overlaps its time range. */
+export function applyBookedSlots(slots: TimeSlot[], bookedSlots: BookedSlot[]): TimeSlot[] {
+  if (bookedSlots.length === 0) return slots;
+  return slots.map((slot) => ({
+    ...slot,
+    available: slot.available && !isSlotBooked(slot, bookedSlots),
+  }));
+}
+
 const CHECKOUT_URL_KEYS = [
   "url",
   "checkoutUrl",
@@ -579,11 +652,13 @@ export interface BookingConfirmation {
   status: string;
   paymentStatus: string | null;
   turfName: string | null;
+  turfLocation: string | null;
   date: string | null;
   startTime: string | null;
   endTime: string | null;
   totalAmount: number | null;
   currency: string;
+  stripeSessionId: string | null;
   email: string | null;
 }
 
@@ -679,6 +754,17 @@ export function parseBookingConfirmation(payload: unknown): BookingConfirmation 
     nestedName("venue"),
     nestedName("pitch"),
   );
+  const turfLocation = pickString(
+    (s) => s.turfLocation,
+    (s) => s.turf_location,
+    (s) => s.venueLocation,
+    (s) => s.venue_location,
+    (s) => s.location,
+    nestedField("turf", "location"),
+    nestedField("venue", "location"),
+    nestedField("pitch", "location"),
+    nestedField("turfId", "location"),
+  );
   const date = pickString(
     (s) => s.date,
     (s) => s.bookingDate,
@@ -694,6 +780,16 @@ export function parseBookingConfirmation(payload: unknown): BookingConfirmation 
     (s) => s.paymentStatus,
     (s) => s.payment_status,
     nestedField("payment", "status"),
+  );
+  const stripeSessionId = pickString(
+    (s) => s.stripeSessionId,
+    (s) => s.stripe_session_id,
+    (s) => s.sessionId,
+    (s) => s.session_id,
+    nestedField("payment", "stripeSessionId"),
+    nestedField("payment", "stripe_session_id"),
+    nestedField("payment", "sessionId"),
+    nestedField("payment", "session_id"),
   );
   const totalAmount = pickNumber(
     (s) => s.totalAmount,
@@ -718,6 +814,7 @@ export function parseBookingConfirmation(payload: unknown): BookingConfirmation 
     status,
     paymentStatus,
     turfName,
+    turfLocation,
     date,
     startTime: pickString(
       (s) => s.startTime,
@@ -735,6 +832,7 @@ export function parseBookingConfirmation(payload: unknown): BookingConfirmation 
     ),
     totalAmount,
     currency,
+    stripeSessionId,
     email: pickString(
       (s) => s.email,
       (s) => s.customerEmail,

@@ -12,6 +12,7 @@ import {
   ClipboardListIcon,
   ClockIcon,
   CreditCardIcon,
+  DownloadIcon,
   MapPinIcon,
   PitchIcon,
   RefreshIcon,
@@ -27,6 +28,7 @@ import {
   humanizeStatus,
   toDateInputValue,
 } from "@/lib/format";
+import { downloadBookingReceipt } from "@/lib/generateReceipt";
 
 interface PlayerBooking {
   id: string;
@@ -40,6 +42,7 @@ interface PlayerBooking {
   currency: string;
   paymentStatus: string;
   status: string;
+  stripeSessionId: string | null;
 }
 
 type LoadState =
@@ -142,6 +145,12 @@ function normalizeBooking(raw: unknown): PlayerBooking | null {
     status:
       firstString(raw.status, raw.bookingStatus, raw.booking_status)?.toLowerCase() ??
       "pending",
+    stripeSessionId: firstString(
+      raw.stripeSessionId,
+      raw.stripe_session_id,
+      raw.sessionId,
+      raw.session_id,
+    ),
   };
 }
 
@@ -423,6 +432,7 @@ function BookingHistory({
               <tbody className="divide-y divide-slate-100">
                 {bookings.map((booking) => {
                   const isPending = booking.status === "pending";
+                  const isPaid = booking.paymentStatus === "paid";
                   const isCancelling = cancellingId === booking.id;
 
                   return (
@@ -481,25 +491,39 @@ function BookingHistory({
                         <StatusBadge value={booking.status} kind="status" />
                       </td>
                       <td className="px-5 py-4 text-right whitespace-nowrap">
-                        {isPending ? (
-                          <button
-                            type="button"
-                            onClick={() => onCancel(booking)}
-                            disabled={cancellingId !== null}
-                            aria-busy={isCancelling || undefined}
-                            aria-label={`Cancel booking at ${booking.turfName}`}
-                            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-700 shadow-sm transition hover:bg-rose-50 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            {isCancelling ? (
-                              <Spinner className="h-3.5 w-3.5" />
-                            ) : null}
-                            {isCancelling ? "Cancelling…" : "Cancel"}
-                          </button>
-                        ) : (
-                          <span aria-hidden="true" className="text-slate-300">
-                            —
-                          </span>
-                        )}
+                        <div className="flex items-center justify-end gap-2">
+                          {isPaid ? (
+                            <button
+                              type="button"
+                              onClick={() => downloadBookingReceipt(booking)}
+                              aria-label={`Download receipt for booking at ${booking.turfName}`}
+                              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 text-xs font-semibold text-emerald-700 shadow-sm transition hover:bg-emerald-50 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:outline-none"
+                            >
+                              <DownloadIcon className="h-3.5 w-3.5" />
+                              Download Receipt
+                            </button>
+                          ) : null}
+                          {isPending ? (
+                            <button
+                              type="button"
+                              onClick={() => onCancel(booking)}
+                              disabled={cancellingId !== null}
+                              aria-busy={isCancelling || undefined}
+                              aria-label={`Cancel booking at ${booking.turfName}`}
+                              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-700 shadow-sm transition hover:bg-rose-50 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {isCancelling ? (
+                                <Spinner className="h-3.5 w-3.5" />
+                              ) : null}
+                              {isCancelling ? "Cancelling…" : "Cancel"}
+                            </button>
+                          ) : null}
+                          {!isPaid && !isPending ? (
+                            <span aria-hidden="true" className="text-slate-300">
+                              —
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   );

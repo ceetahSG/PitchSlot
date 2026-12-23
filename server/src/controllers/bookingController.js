@@ -236,13 +236,14 @@ const verifyPayment = async (req, res) => {
   booking.status = 'paid';
   await booking.save();
 
-  const turf = await Turf.findById(booking.turfId).select('name').lean();
+  const turf = await Turf.findById(booking.turfId).select('name location').lean();
   const currency = (process.env.STRIPE_CURRENCY || 'usd').toUpperCase();
 
   return res.status(200).json({
     booking: {
       ...booking.toObject(),
       turfName: turf?.name,
+      turfLocation: turf?.location,
       currency,
       email:
         session.customer_details?.email ||
@@ -257,8 +258,11 @@ const getMyBookings = async (req, res) => {
     .populate('turfId')
     .sort({ createdAt: -1, _id: -1 })
     .lean();
+  const currency = (process.env.STRIPE_CURRENCY || 'usd').toUpperCase();
 
-  return res.status(200).json({ bookings });
+  return res.status(200).json({
+    bookings: bookings.map((booking) => ({ ...booking, currency })),
+  });
 };
 
 const getOwnerBookings = async (req, res) => {

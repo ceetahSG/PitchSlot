@@ -14,6 +14,7 @@ import {
   ClipboardListIcon,
   ClockIcon,
   CreditCardIcon,
+  DownloadIcon,
   PitchIcon,
   RefreshIcon,
 } from "@/components/icons";
@@ -26,6 +27,7 @@ import {
   formatTimeRange,
   humanizeStatus,
 } from "@/lib/format";
+import { downloadBookingReceipt } from "@/lib/generateReceipt";
 import {
   isConfirmedBooking,
   parseBookingConfirmation,
@@ -41,6 +43,8 @@ const PRIMARY_BUTTON =
   "inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60";
 const SECONDARY_BUTTON =
   "inline-flex h-11 items-center justify-center rounded-xl border border-slate-200 bg-white px-5 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:outline-none";
+const RECEIPT_BUTTON =
+  "inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-5 text-sm font-semibold text-emerald-700 shadow-sm transition hover:bg-emerald-100 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:outline-none";
 
 function DetailRow({
   icon,
@@ -309,9 +313,24 @@ export default function PaymentSuccessView() {
             </div>
           ) : null}
 
-          <div className="mt-7 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+          <div className="mt-7 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:justify-center">
             {confirmed ? (
               <>
+                {booking ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadBookingReceipt({
+                        ...booking,
+                        stripeSessionId: booking.stripeSessionId ?? sessionId,
+                      })
+                    }
+                    className={RECEIPT_BUTTON}
+                  >
+                    <DownloadIcon className="h-4 w-4" />
+                    Download Receipt
+                  </button>
+                ) : null}
                 <Link href="/turfs" className={PRIMARY_BUTTON}>
                   Find another pitch
                   <ArrowRightIcon className="h-4 w-4" />
