@@ -29,9 +29,9 @@ All dashboards are role-protected on the client and enforced again by backend au
 
 **Primary auth uses Better Auth's httpOnly session cookie. Tokens are not stored in `localStorage`.**
 
-- **httpOnly cookie (chosen):** JavaScript cannot read the cookie, so an XSS bug cannot directly steal the session. The browser sends it automatically with `credentials: "include"`, and the server controls expiry and revocation. Trade-offs: credentialed CORS and trusted-origin configuration are required, and third-party cookie blocking can affect cross-site deployments.
+- **httpOnly cookie (chosen):** JavaScript cannot read the cookie, so an XSS bug cannot directly steal the session. The browser sends it automatically with `credentials: "include"`, and the server controls expiry and revocation. Production cookies use `SameSite=None` for cross-origin client/API deployments; credentialed CORS and trusted-origin configuration are also required.
 - **localStorage (rejected):** Simple for cross-origin API calls, but readable by any script on the page, so a single XSS vulnerability exposes the credential. It also requires manual expiry/refresh handling and is harder to revoke server-side.
-- **Cross-site fallback:** For environments where cross-site cookies are blocked, the client mints a short-lived JWT from Better Auth (`/api/auth/token`) and sends it as `Authorization: Bearer <token>` per request. The JWT is not persisted in browser storage, and the server accepts either a valid session cookie or JWT.
+- **JWT API fallback:** REST requests can send a short-lived JWT from Better Auth (`/api/auth/token`) as `Authorization: Bearer <token>`. It is not persisted in browser storage. This does not replace the cookie-backed browser session; if a browser blocks third-party cookies entirely, use same-site client/API origins or a same-origin API proxy.
 
 CORS is restricted to `CLIENT_URL` with credentials enabled, and Better Auth trusts only that origin.
 

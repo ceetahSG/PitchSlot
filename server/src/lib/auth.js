@@ -26,6 +26,11 @@ export const auth = betterAuth({
   baseURL: process.env.BETTER_AUTH_URL || 'http://localhost:5000',
   secret: process.env.BETTER_AUTH_SECRET,
   trustedOrigins: [CLIENT_URL],
+  advanced: {
+    defaultCookieAttributes: {
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    },
+  },
   database: mongodbAdapter(db, {
     client,
     usePlural: true,
