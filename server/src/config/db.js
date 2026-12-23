@@ -12,13 +12,25 @@ const DB_NAME = "PitchSlot";
 export const client = new MongoClient(uri);
 export const db = client.db(DB_NAME);
 
-export const connectDB = async () => {
-  await client.connect();
-  await mongoose.connect(uri, { dbName: DB_NAME });
-  console.log(`MongoDB connected: ${mongoose.connection.host}`);
+let connectionPromise;
+
+export const connectDB = () => {
+  if (!connectionPromise) {
+    connectionPromise = (async () => {
+      await client.connect();
+      await mongoose.connect(uri, { dbName: DB_NAME });
+      console.log(`MongoDB connected: ${mongoose.connection.host}`);
+    })().catch((error) => {
+      connectionPromise = undefined;
+      throw error;
+    });
+  }
+
+  return connectionPromise;
 };
 
 export const disconnectDB = async () => {
   await mongoose.disconnect();
   await client.close();
+  connectionPromise = undefined;
 };
