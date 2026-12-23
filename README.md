@@ -30,8 +30,9 @@ All dashboards are role-protected on the client and enforced again by backend au
 **Primary auth uses Better Auth's httpOnly session cookie. Tokens are not stored in `localStorage`.**
 
 - **httpOnly cookie (chosen):** JavaScript cannot read the cookie, so an XSS bug cannot directly steal the session. The browser sends it automatically with `credentials: "include"`, and the server controls expiry and revocation. Production cookies use `SameSite=None` for cross-origin client/API deployments; credentialed CORS and trusted-origin configuration are also required.
+- **Third-party cookie edge case:** `SameSite=None` does not override browser-level third-party-cookie blocking. The current client and API use separate Vercel sites, so allow third-party cookies specifically for `server-seven-blond-35.vercel.app` (do not enable them globally) and start a fresh sign-in. OAuth state cookies expire after five minutes. If browser or organization policy blocks third-party cookies, use same-site client/API domains or a same-origin API proxy instead.
 - **localStorage (rejected):** Simple for cross-origin API calls, but readable by any script on the page, so a single XSS vulnerability exposes the credential. It also requires manual expiry/refresh handling and is harder to revoke server-side.
-- **JWT API fallback:** REST requests can send a short-lived JWT from Better Auth (`/api/auth/token`) as `Authorization: Bearer <token>`. It is not persisted in browser storage. This does not replace the cookie-backed browser session; if a browser blocks third-party cookies entirely, use same-site client/API origins or a same-origin API proxy.
+- **JWT API fallback:** REST requests can send a short-lived JWT from Better Auth (`/api/auth/token`) as `Authorization: Bearer <token>`. It is not persisted in browser storage and only authenticates REST requests; it cannot establish or replace the cookie-backed browser session.
 
 CORS is restricted to `CLIENT_URL` with credentials enabled, and Better Auth trusts only that origin.
 
